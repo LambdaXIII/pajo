@@ -6,6 +6,11 @@
 //! 1. **分离关注点**: 颜色、排版、间距分别管理
 //! 2. **语义化命名**: 使用语义化的颜色名称（如 `text_primary` 而非 `gray_900`）
 //! 3. **主题一致性**: 亮色和暗色主题使用相同的结构，便于切换
+//!
+//! # 架构兼容性
+//! 为保持与架构文档一致，提供以下类型别名：
+//! - `FontScheme` = `Typography`
+//! - `SpacingScheme` = `Spacing`
 
 use egui::{Color32, FontId, Style, TextStyle, Vec2};
 
@@ -44,10 +49,18 @@ pub struct Theme {
 /// - 使用语义化命名，便于理解和维护
 /// - 颜色值使用 `Color32::from_rgb` 定义，格式为 RGB
 /// - 亮色和暗色主题使用相同的字段名，但不同的颜色值
+///
+/// # 架构兼容性
+/// - `foreground`: 等同于 `text_primary`，为兼容架构文档而添加
+/// - `accent`: 等同于 `primary`，为兼容架构文档而添加
 #[derive(Clone, Debug)]
 pub struct ColorScheme {
     /// 背景色（主背景）
     pub background: Color32,
+    /// 前景色（主要文本颜色，等同于 text_primary）
+    pub foreground: Color32,
+    /// 强调色（等同于 primary）
+    pub accent: Color32,
     /// 表面色（卡片、引用块等背景）
     pub surface: Color32,
     /// 主色调（强调色、链接等）
@@ -126,6 +139,10 @@ impl Theme {
             colors: ColorScheme {
                 // 纯白背景
                 background: Color32::from_rgb(255, 255, 255),
+                // 前景色（等同于 text_primary）
+                foreground: Color32::from_rgb(33, 37, 41),
+                // 强调色（等同于 primary）
+                accent: Color32::from_rgb(0, 123, 255),
                 // 浅灰表面色（用于卡片等）
                 surface: Color32::from_rgb(248, 249, 250),
                 // 蓝色主色调
@@ -185,6 +202,10 @@ impl Theme {
             colors: ColorScheme {
                 // 深灰背景（非纯黑，减少视觉疲劳）
                 background: Color32::from_rgb(30, 30, 30),
+                // 前景色（等同于 text_primary）
+                foreground: Color32::from_rgb(232, 232, 232),
+                // 强调色（等同于 primary）
+                accent: Color32::from_rgb(100, 149, 237),
                 // 更深的表面色
                 surface: Color32::from_rgb(40, 40, 40),
                 // 柔和的蓝色主色调
@@ -261,5 +282,145 @@ impl Theme {
         ].into();
 
         style
+    }
+}
+
+// ============================================================================
+// 类型别名（架构兼容性）
+// ============================================================================
+
+/// 字体配置方案（类型别名）
+///
+/// 为保持与架构文档一致，`FontScheme` 是 `Typography` 的类型别名。
+pub type FontScheme = Typography;
+
+/// 间距配置方案（类型别名）
+///
+/// 为保持与架构文档一致，`SpacingScheme` 是 `Spacing` 的类型别名。
+pub type SpacingScheme = Spacing;
+
+// ============================================================================
+// 单元测试
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试亮色主题创建
+    #[test]
+    fn test_light_theme_creation() {
+        let theme = Theme::light();
+        
+        // 验证基本属性
+        assert_eq!(theme.id, "light");
+        assert_eq!(theme.name, "亮色主题");
+        assert!(!theme.is_dark);
+        
+        // 验证架构兼容性字段
+        assert_eq!(theme.colors.foreground, theme.colors.text_primary);
+        assert_eq!(theme.colors.accent, theme.colors.primary);
+    }
+
+    /// 测试暗色主题创建
+    #[test]
+    fn test_dark_theme_creation() {
+        let theme = Theme::dark();
+        
+        // 验证基本属性
+        assert_eq!(theme.id, "dark");
+        assert_eq!(theme.name, "暗色主题");
+        assert!(theme.is_dark);
+        
+        // 验证架构兼容性字段
+        assert_eq!(theme.colors.foreground, theme.colors.text_primary);
+        assert_eq!(theme.colors.accent, theme.colors.primary);
+    }
+
+    /// 测试颜色方案字段一致性
+    #[test]
+    fn test_color_scheme_consistency() {
+        let light = Theme::light();
+        let dark = Theme::dark();
+        
+        // 亮色主题：foreground 应等于 text_primary
+        assert_eq!(light.colors.foreground, light.colors.text_primary);
+        // 亮色主题：accent 应等于 primary
+        assert_eq!(light.colors.accent, light.colors.primary);
+        
+        // 暗色主题：foreground 应等于 text_primary
+        assert_eq!(dark.colors.foreground, dark.colors.text_primary);
+        // 暗色主题：accent 应等于 primary
+        assert_eq!(dark.colors.accent, dark.colors.primary);
+    }
+
+    /// 测试排版设置默认值
+    #[test]
+    fn test_typography_defaults() {
+        let theme = Theme::light();
+        
+        assert_eq!(theme.typography.font_family, "system-ui");
+        assert_eq!(theme.typography.base_size, 16.0);
+        assert_eq!(theme.typography.line_height, 1.6);
+        
+        // 验证标题缩放比例
+        assert_eq!(theme.typography.heading_scale[0], 2.0);   // h1
+        assert_eq!(theme.typography.heading_scale[5], 1.0);   // h6
+    }
+
+    /// 测试间距设置默认值
+    #[test]
+    fn test_spacing_defaults() {
+        let theme = Theme::light();
+        
+        assert_eq!(theme.spacing.paragraph_gap, 12.0);
+        assert_eq!(theme.spacing.heading_gap, 16.0);
+        assert_eq!(theme.spacing.list_indent, 24.0);
+        assert_eq!(theme.spacing.code_padding.x, 12.0);
+        assert_eq!(theme.spacing.code_padding.y, 8.0);
+    }
+
+    /// 测试类型别名
+    #[test]
+    fn test_type_aliases() {
+        // 验证 FontScheme 是 Typography 的别名
+        let font_scheme: FontScheme = Typography {
+            font_family: "test".to_string(),
+            base_size: 14.0,
+            heading_scale: [1.0; 6],
+            line_height: 1.5,
+        };
+        assert_eq!(font_scheme.font_family, "test");
+        
+        // 验证 SpacingScheme 是 Spacing 的别名
+        let spacing_scheme: SpacingScheme = Spacing {
+            paragraph_gap: 10.0,
+            heading_gap: 15.0,
+            list_indent: 20.0,
+            code_padding: Vec2::new(8.0, 4.0),
+        };
+        assert_eq!(spacing_scheme.paragraph_gap, 10.0);
+    }
+
+    /// 测试主题转换为 egui Style
+    #[test]
+    fn test_theme_to_style() {
+        let theme = Theme::light();
+        let style = theme.style();
+        
+        // 验证背景色正确映射
+        assert_eq!(style.visuals.window_fill, theme.colors.background);
+        assert_eq!(style.visuals.panel_fill, theme.colors.background);
+    }
+
+    /// 测试主题克隆
+    #[test]
+    fn test_theme_clone() {
+        let theme1 = Theme::light();
+        let theme2 = theme1.clone();
+        
+        assert_eq!(theme1.id, theme2.id);
+        assert_eq!(theme1.name, theme2.name);
+        assert_eq!(theme1.colors.background, theme2.colors.background);
     }
 }

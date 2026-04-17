@@ -18,6 +18,11 @@
 
 use egui::Ui;
 
+use crate::model::{Document, Inline};
+use crate::plugin::RenderContext;
+use crate::render::builtin::BuiltinRenderers;
+use crate::theme::Theme;
+
 /// 渲染画布
 ///
 /// 封装 egui 的 `Ui`，提供文档渲染的抽象层。
@@ -27,16 +32,6 @@ use egui::Ui;
 /// 1. 创建 Canvas 实例
 /// 2. 执行渲染操作
 /// 3. Canvas 被丢弃
-///
-/// # 使用示例
-/// ```ignore
-/// fn render_document(ui: &mut Ui) {
-///     let mut canvas = Canvas::new(ui);
-///
-///     // 使用 canvas 进行渲染
-///     canvas.ui().label("Hello World");
-/// }
-/// ```
 ///
 /// # 设计说明
 /// - 使用生命周期 `'a` 确保引用安全
@@ -52,32 +47,49 @@ impl<'a> Canvas<'a> {
     ///
     /// # 参数
     /// - `ui`: egui UI 引用
-    ///
-    /// # 返回值
-    /// 包装后的 Canvas 实例
-    ///
-    /// # 示例
-    /// ```ignore
-    /// let canvas = Canvas::new(ui);
-    /// ```
     pub fn new(ui: &'a mut Ui) -> Self {
         Self { ui }
     }
 
     /// 获取底层 UI 引用
-    ///
-    /// # 返回值
-    /// 可变的 egui UI 引用
-    ///
-    /// # 使用场景
-    /// 当需要直接使用 egui API 时，可以通过此方法访问底层 UI。
-    ///
-    /// # 示例
-    /// ```ignore
-    /// let mut canvas = Canvas::new(ui);
-    /// canvas.ui().label("Hello");
-    /// ```
     pub fn ui(&mut self) -> &mut Ui {
         self.ui
+    }
+
+    /// 渲染文档
+    ///
+    /// 使用内置渲染器将文档内容渲染到 UI。
+    ///
+    /// # 参数
+    /// - `document`: 要渲染的文档
+    /// - `theme`: 当前主题
+    pub fn render_document(&mut self, document: &Document, theme: &Theme) {
+        let builtin = BuiltinRenderers::new();
+
+        egui::ScrollArea::vertical().show(self.ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add_space(48.0);
+
+            for block in document.blocks() {
+                let mut ctx = RenderContext::new(
+                    ui,
+                    block.id.clone(),
+                    document,
+                    theme,
+                );
+                builtin.render(block, &mut ctx);
+            }
+
+            ui.add_space(48.0);
+        });
+    }
+
+    /// 渲染行内内容
+    ///
+    /// # 参数
+    /// - `inline`: 行内内容
+    /// - `theme`: 当前主题
+    pub fn render_inline(&mut self, inline: &Inline, theme: &Theme) {
+        Document::render_inline(inline, self.ui, theme);
     }
 }

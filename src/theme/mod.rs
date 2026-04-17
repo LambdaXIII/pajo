@@ -7,7 +7,8 @@
 //! ThemeManager（主题管理器）
 //!   ├── current_theme: Arc<Theme>（当前主题）
 //!   ├── light_theme: Arc<Theme>（亮色主题）
-//!   └── dark_theme: Arc<Theme>（暗色主题）
+//!   ├── dark_theme: Arc<Theme>（暗色主题）
+//!   └── themes: HashMap<String, Theme>（注册的自定义主题）
 //!
 //! Theme（主题）
 //!   ├── id: String（主题标识）
@@ -34,10 +35,21 @@
 //! if manager.is_dark() {
 //!     // 暗色主题特定逻辑
 //! }
+//!
+//! // 按名称切换主题
+//! manager.switch("dark").unwrap();
+//!
+//! // 注册自定义主题
+//! let custom_theme = pajo::theme::Theme::light();
+//! manager.register(custom_theme);
 //! ```
 
 pub mod manager;
 pub mod theme;
 
+// 导出核心类型
 pub use manager::ThemeManager;
-pub use theme::Theme;
+pub use theme::{ColorScheme, FontScheme, Spacing, SpacingScheme, Theme, Typography};
+
+// 导出错误类型（从 core 模块重新导出）
+pub use crate::core::ThemeError;
