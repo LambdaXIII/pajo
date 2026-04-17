@@ -1,1 +1,8 @@
 /target
+
+.agents/
+
+.trae/
+.vscode/
+.playground/
+temp/
