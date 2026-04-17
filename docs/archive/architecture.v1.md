@@ -659,84 +659,301 @@ pub struct RenderCache {
 
 ### 4.2 内容块（Block）
 
+#### 4.2.1 块级标识系统
+
+每个块都有唯一标识符，用于：
+- 批注绑定：批注需要精确定位到具体块
+- 交互定位：点击事件需要知道点击了哪个块
+- 状态管理：折叠/展开状态需要持久化
+
 ```rust
-pub enum Block {
-    Paragraph(InlineContent),
-    Heading(u8, InlineContent),
+use uuid::Uuid;
+
+/// 块级唯一标识符
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BlockId(pub Uuid);
+
+impl BlockId {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl Default for BlockId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 行内位置标识（用于精确文本选择）
+#[derive(Clone, Debug)]
+pub struct InlinePosition {
+    /// 所在块 ID
+    pub block_id: BlockId,
+    /// Span 索引
+    pub span_index: usize,
+    /// 字符偏移
+    pub char_offset: usize,
+}
+
+/// 文本选择范围
+#[derive(Clone, Debug)]
+pub struct TextSelection {
+    pub start: InlinePosition,
+    pub end: InlinePosition,
+    pub selected_text: String,
+}
+```
+
+#### 4.2.2 块元数据
+
+```rust
+use std::collections::HashMap;
+
+/// 块元数据（可扩展）
+#[derive(Clone, Debug, Default)]
+pub struct BlockMeta {
+    /// 来源插件 ID
+    pub source_plugin: Option<PluginId>,
+    /// 自定义属性（插件可存储任意数据）
+    pub attributes: HashMap<String, String>,
+    /// 是否可交互（影响点击事件处理）
+    pub interactive: bool,
+    /// 折叠状态（用于可折叠块）
+    pub collapsed: bool,
+    /// 附件引用（如果块关联附件）
+    pub attachment_id: Option<String>,
+}
+```
+
+#### 4.2.3 块内容定义
+
+```rust
+/// 块级元素
+#[derive(Clone, Debug)]
+pub struct Block {
+    /// 唯一标识符
+    pub id: BlockId,
+    /// 块内容
+    pub content: BlockContent,
+    /// 元数据
+    pub meta: BlockMeta,
+}
+
+/// 块内容类型
+pub enum BlockContent {
+    // === 基础块类型 ===
+    
+    /// 段落
+    Paragraph { content: InlineContent },
+    
+    /// 标题
+    Heading { level: u8, content: InlineContent },
+    
+    /// 代码块
     CodeBlock {
         language: Option<String>,
         code: String,
+        /// 是否可折叠
         foldable: bool,
     },
-    BlockQuote(Vec<Block>),
+    
+    /// 引用块
+    BlockQuote { content: Vec<Block> },
+    
+    /// 列表
     List {
         ordered: bool,
         start_number: Option<u32>,
         items: Vec<ListItem>,
     },
+    
+    /// 图片
     Image {
         alt: String,
         source: ImageSource,
         size_hint: Option<Size>,
     },
+    
+    /// 表格
     Table {
         headers: Vec<InlineContent>,
         rows: Vec<Vec<InlineContent>>,
     },
+    
+    /// 水平分隔线
     HorizontalRule,
+    
+    /// 脚注引用
     FootnoteReference { id: String, content: Vec<Block> },
+    
+    /// 原始 HTML
     RawHtml(String),
+    
+    // === 交互式块类型 ===
+    
+    /// 可折叠容器（用于 YAML 前置信息、长代码等）
+    Collapsible {
+        /// 折叠时显示的标题
+        title: InlineContent,
+        /// 折叠内容
+        content: Vec<Block>,
+        /// 默认是否展开
+        default_open: bool,
+    },
+    
+    /// 附件块（独立显示的附件）
+    Attachment { attachment: Attachment },
+    
+    // === 插件扩展 ===
+    
+    /// 自定义块（插件定义）
     Custom(CustomBlock),
 }
 
+/// 列表项
 pub struct ListItem {
+    /// 列表项内容
     pub content: Vec<Block>,
+    /// 任务列表的勾选状态
     pub checked: Option<bool>,
 }
 
+/// 图片来源
 pub enum ImageSource {
+    /// 本地文件路径
     Path(PathBuf),
+    /// 网络链接
     Url(String),
+    /// 内嵌数据
     Data(Vec<u8>),
 }
 
+/// 自定义块（插件扩展点）
 pub struct CustomBlock {
+    /// 插件 ID
     pub plugin_id: PluginId,
+    /// 块类型标识
     pub block_type: String,
+    /// 块数据（JSON 格式）
     pub data: serde_json::Value,
 }
 ```
 
 ### 4.3 行内内容（InlineContent）
 
+#### 4.3.1 行内内容结构
+
 ```rust
+/// 行内内容
+#[derive(Clone, Debug)]
 pub struct InlineContent {
+    /// 文本片段序列
     pub spans: Vec<Span>,
 }
 
+impl InlineContent {
+    /// 创建空内容
+    pub fn empty() -> Self {
+        Self { spans: vec![] }
+    }
+    
+    /// 从纯文本创建
+    pub fn text(s: impl Into<String>) -> Self {
+        Self { spans: vec![Span::Text(s.into())] }
+    }
+    
+    /// 获取纯文本内容
+    pub fn as_plain_text(&self) -> String {
+        self.spans.iter().map(|s| s.as_str()).collect()
+    }
+}
+```
+
+#### 4.3.2 Span 类型
+
+```rust
+/// 文本片段
+#[derive(Clone, Debug)]
 pub enum Span {
+    /// 纯文本
     Text(String),
+    
+    /// 强调（斜体）
     Emphasis(Box<Span>),
+    
+    /// 加粗
     Strong(Box<Span>),
+    
+    /// 删除线
     Strikethrough(Box<Span>),
+    
+    /// 行内代码
     Code(String),
-    Link {
+    
+    /// 超链接
+    Hyperlink {
+        /// 显示文本
+        text: String,
+        /// 目标 URL
         url: String,
+        /// 标题（悬停提示）
         title: Option<String>,
-        content: Box<Span>,
     },
+    
+    /// 图片（行内）
     Image {
+        /// 替代文本
         alt: String,
+        /// 图片来源
         source: ImageSource,
     },
+    
+    /// 软换行
     SoftBreak,
+    
+    /// 硬换行
     HardBreak,
+    
+    /// 附件引用（行内显示）
+    AttachmentRef {
+        /// 显示文本
+        text: String,
+        /// 附件
+        attachment: Attachment,
+    },
+    
+    /// 自定义行内元素（插件扩展）
     Custom(CustomSpan),
 }
 
+impl Span {
+    /// 获取纯文本内容
+    pub fn as_str(&self) -> String {
+        match self {
+            Span::Text(s) => s.clone(),
+            Span::Emphasis(inner) => inner.as_str(),
+            Span::Strong(inner) => inner.as_str(),
+            Span::Strikethrough(inner) => inner.as_str(),
+            Span::Code(s) => s.clone(),
+            Span::Hyperlink { text, .. } => text.clone(),
+            Span::Image { alt, .. } => alt.clone(),
+            Span::SoftBreak => " ".to_string(),
+            Span::HardBreak => "\n".to_string(),
+            Span::AttachmentRef { text, .. } => text.clone(),
+            Span::Custom(custom) => format!("[{}]", custom.span_type),
+        }
+    }
+}
+
+/// 自定义行内元素（插件扩展点）
+#[derive(Clone, Debug)]
 pub struct CustomSpan {
+    /// 插件 ID
     pub plugin_id: PluginId,
+    /// 元素类型标识
     pub span_type: String,
+    /// 元素数据（JSON 格式）
     pub data: serde_json::Value,
 }
 ```
@@ -1471,4 +1688,452 @@ impl PluginSandbox {
 
 *文档版本：1.0*  
 *创建日期：2026-04-17*  
+*架构状态：设计中*
+
+---
+
+## 13. 渲染系统
+
+### 13.1 设计理念
+
+**内置渲染器不可覆盖**：标题、段落、代码块等内置块类型的渲染器是固定的，插件不能覆盖。这保证了核心行为的稳定性。
+
+**插件自定义块**：插件可以定义自己的块类型（BlockKind::Custom），并注册对应的渲染器。插件完全控制自定义块的渲染逻辑。
+
+### 13.2 渲染器接口
+
+```rust
+use egui::Ui;
+
+/// 块渲染器 trait
+/// 
+/// 插件实现此接口来渲染自定义块。
+/// 注意：内置块类型（Heading、Paragraph 等）使用内置渲染器，不可覆盖。
+pub trait BlockRenderer: Send + Sync {
+    /// 渲染块
+    fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult;
+    
+    /// 是否支持渲染指定块
+    fn supports(&self, block: &Block) -> bool;
+    
+    /// 渲染器优先级（数值越大优先级越高）
+    fn priority(&self) -> i32 {
+        0
+    }
+}
+
+/// 渲染结果
+#[derive(Debug)]
+pub enum RenderResult {
+    /// 渲染成功完成
+    Ok,
+    /// 渲染成功，继续处理子元素
+    Continue,
+    /// 使用默认渲染器
+    UseDefault,
+    /// 渲染失败
+    Error(String),
+}
+```
+
+### 13.3 渲染上下文
+
+```rust
+/// 渲染上下文
+pub struct RenderContext<'a> {
+    /// egui UI 上下文
+    pub ui: &'a mut Ui,
+    /// 当前主题
+    pub theme: &'a Theme,
+    /// 文档引用
+    pub document: &'a Document,
+    /// 当前块 ID
+    pub current_block_id: BlockId,
+    /// 事件分发器
+    pub events: &'a mut EventDispatcher,
+    /// 渲染器注册表
+    pub renderers: &'a RendererRegistry,
+}
+
+impl<'a> RenderContext<'a> {
+    /// 发送用户事件
+    pub fn emit(&mut self, event: UserEvent) {
+        self.events.dispatch(event);
+    }
+}
+```
+
+### 13.4 渲染器注册表
+
+```rust
+use std::collections::HashMap;
+
+/// 渲染器注册表
+pub struct RendererRegistry {
+    /// 自定义块渲染器：block_type -> 渲染器列表
+    custom_renderers: HashMap<String, Vec<Box<dyn BlockRenderer>>>,
+    /// 内置渲染器
+    builtin: BuiltinRenderers,
+}
+
+impl RendererRegistry {
+    /// 注册自定义块渲染器（只允许自定义类型）
+    pub fn register(&mut self, block_type: &str, renderer: Box<dyn BlockRenderer>) -> Result<(), RegisterError> {
+        // 检查是否为内置类型
+        if BUILTIN_BLOCK_TYPES.contains(&block_type) {
+            return Err(RegisterError::CannotOverrideBuiltin(block_type.to_string()));
+        }
+        
+        let renderers = self.custom_renderers
+            .entry(block_type.to_string())
+            .or_insert_with(Vec::new);
+        renderers.push(renderer);
+        renderers.sort_by(|a, b| b.priority().cmp(&a.priority()));
+        Ok(())
+    }
+    
+    /// 渲染块
+    pub fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult {
+        match &block.kind {
+            BlockKind::Custom(custom) => {
+                // 查找自定义渲染器
+                if let Some(renderers) = self.custom_renderers.get(&custom.block_type) {
+                    for renderer in renderers {
+                        if renderer.supports(block) {
+                            let result = renderer.render(block, ctx);
+                            if !matches!(result, RenderResult::UseDefault) {
+                                return result;
+                            }
+                        }
+                    }
+                }
+                // 使用默认占位渲染器
+                RenderResult::Ok
+            }
+            _ => {
+                // 使用内置渲染器
+                self.builtin.render(block, ctx)
+            }
+        }
+    }
+}
+
+/// 内置块类型列表
+const BUILTIN_BLOCK_TYPES: &[&str] = &[
+    "heading", "paragraph", "code", "quote", "list_item",
+    "image", "table", "divider", "collapsible", "attachment"
+];
+```
+
+---
+
+## 14. 事件系统
+
+### 14.1 用户交互事件
+
+```rust
+/// 用户交互事件
+#[derive(Clone, Debug)]
+pub enum UserEvent {
+    /// 块被点击
+    BlockClick { block_id: BlockId },
+    /// 文本被选择
+    TextSelect { selection: TextSelection },
+    /// 折叠状态变化
+    CollapseToggle { block_id: BlockId, is_open: bool },
+    /// 链接被点击
+    LinkClick { url: String },
+    /// 附件被触发
+    AttachmentTrigger { attachment: Attachment },
+    /// 导航到指定位置
+    NavigateTo { position: Position },
+}
+
+/// 文本选择范围
+#[derive(Clone, Debug)]
+pub struct TextSelection {
+    pub start: InlinePosition,
+    pub end: InlinePosition,
+    pub selected_text: String,
+}
+
+/// 行内位置
+#[derive(Clone, Debug)]
+pub struct InlinePosition {
+    pub block_id: BlockId,
+    pub span_index: usize,
+    pub char_offset: usize,
+}
+```
+
+### 14.2 事件处理器
+
+```rust
+/// 事件处理器 trait
+pub trait EventHandler: Send + Sync {
+    /// 处理事件
+    fn handle(&mut self, event: &UserEvent, ctx: &EventContext);
+    
+    /// 感兴趣的事件类型
+    fn interested_events(&self) -> Vec<EventType> {
+        vec![EventType::All]
+    }
+}
+
+/// 事件类型
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum EventType {
+    All,
+    BlockClick,
+    TextSelect,
+    CollapseToggle,
+    LinkClick,
+    AttachmentTrigger,
+    Navigate,
+}
+
+/// 事件上下文
+pub struct EventContext<'a> {
+    pub document: &'a Document,
+    pub theme: &'a Theme,
+    pub app_control: &'a dyn AppControl,
+}
+```
+
+### 14.3 事件分发器
+
+```rust
+use std::collections::HashMap;
+
+/// 事件分发器
+pub struct EventDispatcher {
+    handlers: HashMap<EventType, Vec<(PluginId, Box<dyn EventHandler>)>>,
+    queue: Vec<UserEvent>,
+    dispatching: bool,
+}
+
+impl EventDispatcher {
+    /// 订阅事件
+    pub fn subscribe(&mut self, event_type: EventType, plugin_id: PluginId, handler: Box<dyn EventHandler>) {
+        let handlers = self.handlers.entry(event_type).or_insert_with(Vec::new);
+        handlers.push((plugin_id, handler));
+    }
+    
+    /// 取消订阅
+    pub fn unsubscribe(&mut self, plugin_id: &PluginId) {
+        for handlers in self.handlers.values_mut() {
+            handlers.retain(|(id, _)| id != plugin_id);
+        }
+    }
+    
+    /// 分发事件
+    pub fn dispatch(&mut self, event: UserEvent) {
+        if self.dispatching {
+            self.queue.push(event);
+            return;
+        }
+        
+        self.dispatching = true;
+        self.dispatch_internal(&event);
+        self.dispatching = false;
+        
+        while let Some(queued) = self.queue.pop() {
+            self.dispatch_internal(&queued);
+        }
+    }
+    
+    fn dispatch_internal(&mut self, event: &UserEvent) {
+        let event_type = event.event_type();
+        
+        if let Some(handlers) = self.handlers.get(&event_type) {
+            for (_, handler) in handlers {
+                // handler.handle(event, ctx);
+            }
+        }
+        
+        if let Some(handlers) = self.handlers.get(&EventType::All) {
+            for (_, handler) in handlers {
+                // handler.handle(event, ctx);
+            }
+        }
+    }
+}
+```
+
+---
+
+## 15. 资源处理系统
+
+### 15.1 资源处理器接口
+
+```rust
+/// 资源处理器 trait
+/// 
+/// 插件实现此接口来处理特定类型的资源（如图片格式）。
+pub trait ResourceHandler: Send + Sync {
+    /// 支持的 MIME 类型
+    fn mime_types(&self) -> &[&str];
+    
+    /// 支持的文件扩展名
+    fn extensions(&self) -> &[&str];
+    
+    /// 加载资源
+    fn load(&self, source: &ImageSource) -> Result<TextureHandle, ResourceError>;
+    
+    /// 是否支持异步加载
+    fn supports_async(&self) -> bool { false }
+}
+```
+
+### 15.2 资源处理器注册表
+
+```rust
+/// 资源处理器注册表
+pub struct ResourceHandlerRegistry {
+    /// MIME 类型 -> 处理器
+    by_mime: HashMap<String, Box<dyn ResourceHandler>>,
+    /// 扩展名 -> 处理器
+    by_ext: HashMap<String, Box<dyn ResourceHandler>>,
+}
+
+impl ResourceHandlerRegistry {
+    /// 注册资源处理器
+    pub fn register(&mut self, handler: Box<dyn ResourceHandler>) {
+        for mime in handler.mime_types() {
+            self.by_mime.insert(mime.to_string(), handler.clone());
+        }
+        for ext in handler.extensions() {
+            self.by_ext.insert(ext.to_string(), handler.clone());
+        }
+    }
+    
+    /// 根据路径查找处理器
+    pub fn find_by_path(&self, path: &Path) -> Option<&dyn ResourceHandler> {
+        path.extension()
+            .and_then(|e| self.by_ext.get(&e.to_string_lossy().to_lowercase()))
+            .map(|h| h.as_ref())
+    }
+    
+    /// 加载资源
+    pub fn load(&self, source: &ImageSource) -> Result<TextureHandle, ResourceError> {
+        let handler = match source {
+            ImageSource::Path(path) => self.find_by_path(path),
+            ImageSource::Url(_) => None, // TODO: URL 处理
+            ImageSource::Data(_) => None, // TODO: 数据处理
+        };
+        
+        handler.ok_or(ResourceError::NoHandler)?.load(source)
+    }
+}
+```
+
+---
+
+## 16. 插件协作机制
+
+### 16.1 核心协调角色
+
+核心系统是唯一的协调者，所有插件只与核心交互：
+
+```mermaid
+flowchart LR
+    subgraph Core["核心系统"]
+        PS["插件系统"]
+        PR["解析器注册表"]
+        RR["渲染器注册表"]
+        RH["资源处理器注册表"]
+        ED["事件分发器"]
+    end
+    
+    subgraph Plugins["插件"]
+        P1["插件A"]
+        P2["插件B"]
+        P3["插件C"]
+    end
+    
+    P1 <-->|"只与核心交互"| Core
+    P2 <-->|"只与核心交互"| Core
+    P3 <-->|"只与核心交互"| Core
+    
+    P1 -.-x|"不能直接调用"| P2
+```
+
+### 16.2 多文件拼接场景
+
+文件夹浏览插件将文件夹包装为 Document，通过核心调用其他插件解析子文件：
+
+```mermaid
+sequenceDiagram
+    participant User as 用户
+    participant Core as 核心系统
+    participant FB as 文件夹浏览插件
+    participant MD as Markdown插件
+    
+    User->>Core: 打开文件夹 notes/
+    Core->>FB: parse(notes/)
+    
+    FB->>Core: 请求解析 intro.md
+    Core->>MD: parse(intro.md)
+    MD-->>Core: Vec<Block> + SourceInfo
+    Core-->>FB: Vec<Block> + SourceInfo
+    
+    FB->>Core: 请求解析 main.md
+    Core->>MD: parse(main.md)
+    MD-->>Core: Vec<Block> + SourceInfo
+    Core-->>FB: Vec<Block> + SourceInfo
+    
+    FB-->>Core: Document { source: Composite, blocks }
+    Core->>Core: 设置当前 Document
+```
+
+### 16.3 来源追踪
+
+每个 Block 都携带来源信息，支持批注追踪：
+
+```rust
+/// 来源信息
+#[derive(Clone, Debug)]
+pub struct SourceInfo {
+    /// 原始文件路径
+    pub file: PathBuf,
+    /// 原始行号范围
+    pub line_range: Range<usize>,
+    /// 提供者插件（如文件夹浏览插件）
+    pub provider: PluginId,
+    /// 解析者插件（如 Markdown 插件）
+    pub parser: PluginId,
+}
+```
+
+---
+
+## 17. 依赖清单
+
+```toml
+[dependencies]
+# UUID 生成
+uuid = { version = "1.0", features = ["v4", "serde"] }
+
+# JSON 序列化
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# 时间处理
+chrono = { version = "0.4", features = ["serde"] }
+
+# 打开文件/URL
+open = "5.0"
+
+# 并行处理
+rayon = "1.8"
+
+# GUI 框架
+eframe = "0.27"
+egui = "0.27"
+```
+
+---
+
+*文档版本：2.0*  
+*更新日期：2026-04-18*  
 *架构状态：设计中*
