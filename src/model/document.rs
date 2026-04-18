@@ -404,18 +404,27 @@ serde = { version = "1.0", features = ["derive"] }"#),
             // 渲染列表项
             BlockKind::ListItem { content, checked } => {
                 ui.add_space(theme.spacing.paragraph_gap / 2.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(theme.spacing.list_indent);
-                    if let Some(is_checked) = checked {
-                        ui.checkbox(&mut is_checked.clone(), "");
-                    } else {
-                        ui.label(RichText::new("•").color(theme.colors.list_bullet));
-                    }
-                    ui.add_space(8.0);
-                    for nested_block in content {
+                
+                // 遍历每个段落，分别渲染（因为每个段落应该独立一行）
+                for (i, nested_block) in content.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(theme.spacing.list_indent);
+                        if i == 0 {
+                            // 只有第一项显示列表符号
+                            if let Some(is_checked) = checked {
+                                ui.checkbox(&mut is_checked.clone(), "");
+                            } else {
+                                ui.label(RichText::new("•").color(theme.colors.list_bullet));
+                            }
+                        } else {
+                            // 后续项留出与符号等宽的空位保持对齐
+                            ui.add_space(12.0);
+                        }
+                        ui.add_space(8.0);
                         Self::render_block(nested_block, ui, theme);
-                    }
-                });
+                    });
+                }
+                
                 ui.add_space(theme.spacing.paragraph_gap / 2.0);
             }
 
