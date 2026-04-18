@@ -27,10 +27,25 @@ Pajo 是一款专注于**快速阅读与批注**的文档阅读器。核心设�
 # 从源码构建
 git clone https://github.com/yourusername/pajo.git
 cd pajo
+
+# 构建整个 workspace
 cargo build --release
 
 # 运行
 ./target/release/pajo
+```
+
+### 构建特定 crate
+
+```bash
+# 只构建核心库
+cargo build -p pajo-core
+
+# 只构建主程序
+cargo build -p pajo
+
+# 只构建 Markdown 插件
+cargo build -p pajo-markdown
 ```
 
 ### 使用
@@ -47,6 +62,27 @@ pajo document.md --review
 
 # 拖拽文件到窗口，或双击关联文件类型
 ```
+
+## 项目结构
+
+Pajo 使用 Cargo Workspace 组织代码：
+
+```
+pajo/
+├── crates/
+│   └── pajo-core/          # 核心库（第三方插件开发依赖）
+├── pajo/                   # 主应用程序（GUI）
+└── plugins/
+    └── pajo-markdown/      # 内置 Markdown 解析插件
+```
+
+### Crate 说明
+
+| Crate | 职责 | 依赖 |
+|-------|------|------|
+| `pajo-core` | 核心类型、数据模型、插件接口 | uuid, serde, thiserror |
+| `pajo` | GUI 应用程序、渲染、主题 | pajo-core, eframe, egui |
+| `pajo-markdown` | Markdown 解析插件 | pajo-core, pulldown-cmark |
 
 ## 架构
 
@@ -76,6 +112,15 @@ flowchart TB
 - **核心层** - 窗口、插件系统、主题、布局管理、共享能力（搜索、资源发现、设置）
 - **插件层** - Markdown 解析、图片渲染、大纲、搜索、文件夹浏览、批注、翻页布局
 
+### 插件动态加载
+
+内置插件编译为动态库（.dll/.so/.dylib），与主程序一起打包分发：
+
+- 主程序不通过 Cargo 依赖内置插件
+- 运行时从 `plugins/` 目录动态加载
+- 内置插件和第三方插件使用完全相同的加载机制
+- 插件可以独立更新，无需重新编译主程序
+
 ## 内置插件
 
 | 插件 | 功能 | 状态 |
@@ -90,22 +135,50 @@ flowchart TB
 
 ## 插件开发
 
+基于 `pajo-core` 开发插件：
+
 ```rust
-use pajo_plugin_api::*;
+use pajo_core::plugin::{Plugin, PluginApi, PluginError, PluginId};
 
 pub struct MyPlugin;
 
-impl Plugin for MyPlugin {
-    fn initialize(&mut self, api: &mut PluginApi) -> Result<(), PluginError> {
-        api.register_file_handler(Box::new(MyHandler));
+impl Plugin<()> for MyPlugin {
+    fn id(&self) -> &PluginId {
+        // ...
+    }
+    
+    fn name(&self) -> &str {
+        "My Plugin"
+    }
+    
+    fn version(&self) -> &str {
+        "1.0.0"
+    }
+    
+    fn initialize(&mut self, api: &mut PluginApi<()>) -> Result<(), PluginError> {
+        // 注册解析器、渲染器等
+        Ok(())
+    }
+    
+    fn shutdown(&mut self) -> Result<(), PluginError> {
         Ok(())
     }
 }
 
 #[no_mangle]
-pub extern "C" fn create_plugin() -> Box<dyn Plugin> {
+pub extern "C" fn create_plugin() -> Box<dyn Plugin<()>> {
     Box::new(MyPlugin)
 }
+```
+
+在 `Cargo.toml` 中设置：
+
+```toml
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pajo-core = "0.1"
 ```
 
 详见 [开发指南](docs/development.md)
@@ -113,12 +186,13 @@ pub extern "C" fn create_plugin() -> Box<dyn Plugin> {
 ## 文档
 
 - [概念设计](docs/concept.md) - 产品定位与核心概念
-- [架构设计](docs/architecture.md) - 系统架构与接口设计
+- [架构设计](docs/architecture/) - 系统架构与接口设计
 - [开发指南](docs/development.md) - 开发环境与最佳实践
 
 ## 路线图
 
 - [x] 核心架构设计
+- [x] Cargo Workspace 重构
 - [ ] MVP 实现（核心 + 7个内置插件）
 - [ ] 插件 SDK 发布
 - [ ] 第三方插件生态

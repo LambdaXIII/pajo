@@ -24,6 +24,45 @@ Pajo 的核心理念是"核心极简，能力外延"——核心只提供基础�
 
 ---
 
+## 项目结构
+
+Pajo 使用 Cargo Workspace 组织代码，分为多个 crate：
+
+```
+pajo/
+├── Cargo.toml                    # Workspace 配置
+├── crates/
+│   └── pajo-core/                # 核心库（第三方插件开发依赖）
+│       ├── src/
+│       │   ├── core/             # 核心类型（BlockId, PluginId, 错误类型）
+│       │   ├── model/            # 数据模型（Document, Block, Inline）
+│       │   ├── plugin/           # 插件接口（Plugin, Parser, BlockRenderer）
+│       │   ├── event/            # 事件系统
+│       │   └── registry/         # 注册表
+│       └── Cargo.toml            # 不依赖 eframe/egui
+├── pajo/                         # 主应用程序（GUI）
+│   ├── src/
+│   │   ├── main.rs               # 程序入口
+│   │   ├── app.rs                # PajoApp
+│   │   ├── render/               # 渲染系统（依赖 egui）
+│   │   └── theme/                # 主题系统（依赖 egui）
+│   └── Cargo.toml                # 依赖 pajo-core, eframe, egui
+└── plugins/
+    └── pajo-markdown/            # 内置 Markdown 解析插件
+        ├── src/lib.rs
+        └── Cargo.toml            # crate-type = ["cdylib"]
+```
+
+### Crate 职责
+
+| Crate | 职责 | 依赖 |
+|-------|------|------|
+| `pajo-core` | 核心类型、数据模型、插件接口 | uuid, serde, thiserror |
+| `pajo` | GUI 应用程序、渲染、主题 | pajo-core, eframe, egui |
+| `pajo-markdown` | Markdown 解析插件 | pajo-core, pulldown-cmark |
+
+---
+
 ## 系统架构
 
 ```mermaid
@@ -103,6 +142,15 @@ sequenceDiagram
     MD-->>Core: Vec<Block>
     Core-->>FB: Vec<Block>
 ```
+
+### 4. 插件动态加载
+
+内置插件编译为动态库（.dll/.so/.dylib），与主程序一起打包分发：
+
+- 主程序不通过 Cargo 依赖内置插件
+- 运行时从 `plugins/` 目录动态加载
+- 内置插件和第三方插件使用完全相同的加载机制
+- 插件可以独立更新，无需重新编译主程序
 
 ---
 

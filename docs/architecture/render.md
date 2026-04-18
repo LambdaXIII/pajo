@@ -128,9 +128,9 @@ impl BuiltinRenderers {
 struct HeadingRenderer;
 
 impl HeadingRenderer {
-    fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult {
+    fn render<Ctx: EguiRenderContext>(&self, block: &Block, ctx: &mut Ctx) -> RenderResult {
         if let BlockKind::Heading { level, content } = &block.kind {
-            let theme = ctx.theme;
+            let theme = ctx.concrete_theme();
             let size = match level {
                 1 => 28.0,
                 2 => 24.0,
@@ -140,14 +140,14 @@ impl HeadingRenderer {
                 _ => 14.0,
             };
             
-            ctx.ui.add_space(theme.spacing.paragraph_gap);
-            ctx.ui.label(
+            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+            ctx.egui_ui().label(
                 egui::RichText::new(content.as_plain_text())
                     .size(size)
                     .strong()
                     .color(theme.colors.heading)
             );
-            ctx.ui.add_space(theme.spacing.heading_gap);
+            ctx.egui_ui().add_space(theme.spacing.heading_gap);
             
             RenderResult::Ok
         } else {
@@ -163,15 +163,15 @@ impl HeadingRenderer {
 struct CodeRenderer;
 
 impl CodeRenderer {
-    fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult {
+    fn render<Ctx: EguiRenderContext>(&self, block: &Block, ctx: &mut Ctx) -> RenderResult {
         if let BlockKind::Code { language, source } = &block.kind {
-            let theme = ctx.theme;
+            let theme = ctx.concrete_theme();
             
             egui::Frame::none()
                 .fill(theme.colors.code_background)
                 .inner_margin(theme.spacing.code_padding)
                 .rounding(4.0)
-                .show(ctx.ui, |ui| {
+                .show(ctx.egui_ui(), |ui| {
                     // 语言标签
                     if let Some(lang) = language {
                         ui.label(egui::RichText::new(lang).small().weak());
@@ -199,36 +199,117 @@ impl CodeRenderer {
 
 ---
 
-## RenderContext
+## RenderContext trait
+
+### 接口定义
+
+```rust
+/// 渲染上下文 trait
+/// 
+/// 提供渲染块所需的所有信息和操作。
+/// 
+/// # 设计说明
+/// 这是一个抽象接口，将渲染逻辑与具体的 GUI 框架解耦。
+/// 具体的实现由 pajo crate 提供，封装 egui 等框架的具体操作。
+pub trait RenderContext {
+    /// 获取当前主题
+    fn theme(&self) -> &dyn Theme;
+    
+    /// 获取当前文档
+    fn document(&self) -> &Document;
+    
+    /// 获取当前块 ID
+    fn current_block_id(&self) -> &BlockId;
+    
+    /// 添加垂直间距
+    fn add_space(&mut self, amount: f32);
+    
+    /// 渲染文本标签
+    fn label(&mut self, text: &str);
+    
+    /// 获取可用宽度
+    fn available_width(&self) -> f32;
+    
+    /// 获取可用矩形区域
+    fn available_rect(&self) -> Rect;
+}
+```
+
+### pajo crate 中的具体实现
+
+在 `pajo` crate 中，`RenderContext` trait 有一个具体的实现：
 
 ```rust
 /// 渲染上下文
+/// 
+/// 提供块渲染器访问渲染环境的能力。
 pub struct RenderContext<'a> {
     /// egui UI 上下文
-    pub ui: &'a mut egui::Ui,
+    pub ui: &'a mut Ui,
     /// 当前主题
     pub theme: &'a Theme,
-    /// 文档引用
+    /// 当前文档
     pub document: &'a Document,
     /// 当前块 ID
     pub current_block_id: BlockId,
-    /// 事件分发器
-    pub events: &'a mut EventDispatcher,
-    /// 渲染器注册表
-    pub renderers: &'a RendererRegistry,
 }
 
-impl<'a> RenderContext<'a> {
-    /// 发送用户事件
-    pub fn emit(&mut self, event: UserEvent) {
-        self.events.dispatch(event);
+impl RenderContextTrait for RenderContext<'_> {
+    fn theme(&self) -> &dyn ThemeTrait {
+        self.theme
     }
     
-    /// 渲染子块
-    pub fn render_children(&mut self, blocks: &[Block]) {
-        for block in blocks {
-            self.renderers.render(block, self);
-        }
+    fn document(&self) -> &Document {
+        self.document
+    }
+    
+    fn current_block_id(&self) -> &BlockId {
+        &self.current_block_id
+    }
+    
+    fn add_space(&mut self, amount: f32) {
+        self.ui.add_space(amount);
+    }
+    
+    fn label(&mut self, text: &str) {
+        self.ui.label(text);
+    }
+    
+    fn available_width(&self) -> f32 {
+        self.ui.available_width()
+    }
+    
+    fn available_rect(&self) -> Rect {
+        let rect = self.ui.available_rect();
+        Rect::new(rect.min.x, rect.min.y, rect.max.x, rect.max.y)
+    }
+}
+```
+
+### EguiRenderContext 扩展 trait
+
+内置渲染器需要访问 egui 特定的功能，因此 `pajo` crate 提供了扩展 trait：
+
+```rust
+/// egui 渲染上下文扩展
+/// 
+/// 提供对 egui UI 和具体 Theme 类型的访问。
+/// 内置渲染器使用此 trait 来访问 egui 特定的功能。
+pub trait EguiRenderContext: RenderContext {
+    /// 获取 egui UI 引用
+    fn egui_ui(&mut self) -> &mut Ui;
+    
+    /// 获取具体的 Theme 结构体引用
+    fn concrete_theme(&self) -> &Theme;
+}
+
+impl EguiRenderContext for RenderContext<'_> {
+    fn egui_ui(&mut self) -> &mut Ui {
+        self.ui
+    }
+    
+    fn concrete_theme(&self) -> &Theme {
+        self.theme
     }
 }
 ```

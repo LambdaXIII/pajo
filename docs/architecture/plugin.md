@@ -132,7 +132,16 @@ impl Parser for MarkdownParser {
 /// 插件只能为 BlockKind::Custom 注册渲染器。
 pub trait BlockRenderer: Send + Sync {
     /// 渲染块
-    fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult;
+    /// 
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文（必须实现 RenderContext trait）
+    /// 
+    /// # 返回值
+    /// 返回渲染结果。
+    fn render<Ctx>(&self, block: &Block, ctx: &mut Ctx) -> RenderResult
+    where
+        Ctx: RenderContext;
     
     /// 是否支持渲染指定块
     fn supports(&self, block: &Block) -> bool;
@@ -156,30 +165,37 @@ pub enum RenderResult {
 }
 ```
 
-### RenderContext
+### RenderContext trait
 
 ```rust
-/// 渲染上下文
-pub struct RenderContext<'a> {
-    /// egui UI 上下文
-    pub ui: &'a mut egui::Ui,
-    /// 当前主题
-    pub theme: &'a Theme,
-    /// 文档引用
-    pub document: &'a Document,
-    /// 当前块 ID
-    pub current_block_id: BlockId,
-    /// 事件分发器
-    pub events: &'a mut EventDispatcher,
-    /// 渲染器注册表
-    pub renderers: &'a RendererRegistry,
-}
-
-impl<'a> RenderContext<'a> {
-    /// 发送用户事件
-    pub fn emit(&mut self, event: UserEvent) {
-        self.events.dispatch(event);
-    }
+/// 渲染上下文 trait
+/// 
+/// 提供渲染块所需的所有信息和操作。
+/// 
+/// # 设计说明
+/// 这是一个抽象接口，将渲染逻辑与具体的 GUI 框架解耦。
+/// 具体的实现由 pajo crate 提供，封装 egui 等框架的具体操作。
+pub trait RenderContext {
+    /// 获取当前主题
+    fn theme(&self) -> &dyn Theme;
+    
+    /// 获取当前文档
+    fn document(&self) -> &Document;
+    
+    /// 获取当前块 ID
+    fn current_block_id(&self) -> &BlockId;
+    
+    /// 添加垂直间距
+    fn add_space(&mut self, amount: f32);
+    
+    /// 渲染文本标签
+    fn label(&mut self, text: &str);
+    
+    /// 获取可用宽度
+    fn available_width(&self) -> f32;
+    
+    /// 获取可用矩形区域
+    fn available_rect(&self) -> Rect;
 }
 ```
 
@@ -216,23 +232,26 @@ const BUILTIN_BLOCK_TYPES: &[&str] = &[
 struct YamlFrontMatterRenderer;
 
 impl BlockRenderer for YamlFrontMatterRenderer {
-    fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult {
+    fn render<Ctx>(&self, block: &Block, ctx: &mut Ctx) -> RenderResult
+    where
+        Ctx: RenderContext,
+    {
         if let BlockKind::Custom(custom) = &block.kind {
             if custom.block_type == "yaml_front_matter" {
                 // 解析 YAML 数据
                 let yaml = &custom.data;
                 
-                // 渲染为可折叠块
-                egui::CollapsingHeader::new("📋 YAML Front Matter")
-                    .default_open(false)
-                    .show(ctx.ui, |ui| {
-                        // 渲染 YAML 内容
-                        if let Some(obj) = yaml.as_object() {
-                            for (key, value) in obj {
-                                ui.label(format!("{}: {}", key, value));
-                            }
-                        }
-                    });
+                // 渲染标题
+                ctx.add_space(10.0);
+                ctx.label("📋 YAML Front Matter");
+                ctx.add_space(5.0);
+                
+                // 渲染 YAML 内容
+                if let Some(obj) = yaml.as_object() {
+                    for (key, value) in obj {
+                        ctx.label(&format!("{}: {}", key, value));
+                    }
+                }
                 
                 return RenderResult::Ok;
             }

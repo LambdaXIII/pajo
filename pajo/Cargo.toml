@@ -1,0 +1,31 @@
+[package]
+name = "pajo"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pajo document reader - main GUI application"
+default-run = "pajo"
+
+[dependencies]
+# 核心库
+pajo-core = { path = "../crates/pajo-core" }
+
+# GUI 依赖
+eframe = { workspace = true }
+egui = { workspace = true }
+egui_extras = { workspace = true }
+tracing-subscriber = { workspace = true }
+parking_lot = { workspace = true }
+
+# 序列化
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# 日志
+tracing = { workspace = true }
+
+[[bin]]
+name = "pajo"
+path = "src/main.rs"

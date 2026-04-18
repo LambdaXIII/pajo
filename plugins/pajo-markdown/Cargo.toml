@@ -1,0 +1,17 @@
+[package]
+name = "pajo-markdown"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pajo Markdown parser plugin"
+
+[dependencies]
+pajo-core = { path = "../../crates/pajo-core" }
+pulldown-cmark = { workspace = true }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "pajo_markdown"
+path = "src/lib.rs"
