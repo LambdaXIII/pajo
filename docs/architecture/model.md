@@ -1,371 +1,195 @@
 # 数据模型
 
-本文档详细描述 Pajo 的数据模型设计。
+本文档描述 Pajo 的核心数据模型。详细定义见 [内置数据结构](built-in-types.md)。
 
 ---
 
-## 核心结构
+## Block Trait
 
-### Document
+Block 是插件扩展的主要接口，表示文档内容的基本单元。
 
-```mermaid
-classDiagram
-    class Document {
-        +DocumentId id
-        +Source source
-        +Block[] blocks
-        +Metadata metadata
-    }
-    
-    class Source {
-        <<enum>>
-        Single: PathBuf
-        Composite: SubDocument[]
-    }
-    
-    class SubDocument {
-        +PathBuf path
-        +Range block_range
-        +PluginId parser
-    }
-    
-    Document --> Source
-    Source --> SubDocument
-```
+### 定义
 
 ```rust
-/// 文档
-pub struct Document {
-    /// 文档唯一标识
-    pub id: DocumentId,
-    /// 文档来源
-    pub source: Source,
-    /// 块序列
-    pub blocks: Vec<Block>,
-    /// 元数据
-    pub metadata: HashMap<String, String>,
-}
-
-/// 文档来源
-pub enum Source {
-    /// 单文件来源
-    Single { path: PathBuf },
-    /// 多文件组合来源
-    Composite { parts: Vec<SubDocument> },
-}
-
-/// 子文档
-pub struct SubDocument {
-    /// 文件路径
-    pub path: PathBuf,
-    /// 块索引范围
-    pub block_range: Range<usize>,
-    /// 解析者插件
-    pub parser: PluginId,
+pub trait Block: Send + Sync {
+    fn id(&self) -> BlockId;
+    fn source(&self) -> &SourceInfo;
+    fn block_type_id(&self) -> &'static str;
+    fn heading_level(&self) -> Option<u8> { None }
+    fn as_any(&self) -> &dyn Any;
 }
 ```
 
-**设计原理**：
-- Document 是阅读区域显示的唯一内容实体
-- Source 区分单文件和多文件组合
-- 多文件场景下，SubDocument 记录各部分的来源信息
+### 方法说明
+
+| 方法 | 返回类型 | 说明 |
+|------|---------|------|
+| `id()` | `BlockId` | 块的唯一标识符 |
+| `source()` | `&SourceInfo` | 块的原始来源信息 |
+| `block_type_id()` | `&'static str` | 块类型标识符 |
+| `heading_level()` | `Option<u8>` | 标题级别（仅标题块有值） |
+| `as_any()` | `&dyn Any` | 支持向下转型为具体类型 |
+
+### 设计原则
+
+- **只读抽象**：Block 是源文件的只读抽象，不保存运行时状态
+- **来源追溯**：通过 SourceInfo 支持批注定位和多文件拼接
+- **可扩展**：插件可通过 Block trait 定义新的块类型
 
 ---
 
-## Block 结构
+## 共享 Trait
 
-```mermaid
-classDiagram
-    class Block {
-        +BlockId id
-        +BlockKind kind
-        +BlockMeta meta
-        +SourceInfo source
-    }
-    
-    class BlockId {
-        +Uuid value
-    }
-    
-    class BlockKind {
-        <<enum>>
-        Heading
-        Paragraph
-        Code
-        Quote
-        ListItem
-        Image
-        Table
-        Divider
-        Collapsible
-        Attachment
-        Custom
-    }
-    
-    class BlockMeta {
-        +HashMap attributes
-        +bool interactive
-        +bool collapsed
-    }
-    
-    class SourceInfo {
-        +PathBuf file
-        +Range line_range
-        +PluginId provider
-        +PluginId parser
-    }
-    
-    Block --> BlockId
-    Block --> BlockKind
-    Block --> BlockMeta
-    Block --> SourceInfo
-```
+提取块间的共同行为，简化类型判断和数据访问。
+
+| Trait | 方法 | 适用 Block |
+|-------|------|-----------|
+| `TextContent` | `inlines() -> &[Inline]` | Heading, Paragraph |
+| `RawContent` | `content() -> &str` | Code |
+| `ContainerContent` | `children() -> &[Box<dyn Block>]` | Quote, List, ListItem |
 
 ```rust
-/// 块
-pub struct Block {
-    /// 唯一标识符
-    pub id: BlockId,
-    /// 块类型
-    pub kind: BlockKind,
-    /// 元数据
-    pub meta: BlockMeta,
-    /// 来源信息
-    pub source: SourceInfo,
+pub trait TextContent {
+    fn inlines(&self) -> &[Inline];
 }
 
-/// 块标识符
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BlockId(pub Uuid);
-
-/// 块类型
-pub enum BlockKind {
-    // === 文本块 ===
-    /// 标题
-    Heading { level: u8, content: Inline },
-    /// 段落
-    Paragraph { content: Inline },
-    /// 代码块
-    Code { language: Option<String>, source: String },
-    /// 引用块
-    Quote { content: Vec<Block> },
-    /// 列表项
-    ListItem { content: Vec<Block>, checked: Option<bool> },
-    
-    // === 媒体块 ===
-    /// 图片
-    Image { source: ImageSource, alt: String },
-    
-    // === 结构块 ===
-    /// 表格
-    Table { headers: Vec<Inline>, rows: Vec<Vec<Inline>> },
-    /// 分隔线
-    Divider,
-    /// 可折叠容器
-    Collapsible { title: Inline, content: Vec<Block>, open: bool },
-    
-    // === 交互块 ===
-    /// 附件
-    Attachment { attachment: Attachment },
-    
-    // === 扩展块 ===
-    /// 自定义块（插件定义）
-    Custom { block_type: String, data: Value },
+pub trait RawContent {
+    fn content(&self) -> &str;
 }
 
-/// 块元数据
-#[derive(Clone, Debug, Default)]
-pub struct BlockMeta {
-    /// 自定义属性
-    pub attributes: HashMap<String, String>,
-    /// 是否可交互
-    pub interactive: bool,
-    /// 折叠状态
-    pub collapsed: bool,
+pub trait ContainerContent {
+    fn children(&self) -> &[Box<dyn Block>];
 }
-```
-
-**设计原理**：
-- BlockId 使用 UUID，保证全局唯一
-- BlockKind 枚举定义所有块类型
-- Custom 变体用于插件扩展
-- BlockMeta 存储可扩展的元数据
-
----
-
-## 来源追踪
-
-### SourceInfo
-
-```rust
-/// 来源信息
-#[derive(Clone, Debug)]
-pub struct SourceInfo {
-    /// 原始文件路径
-    pub file: PathBuf,
-    /// 原始行号范围
-    pub line_range: Range<usize>,
-    /// 提供者插件（如文件夹浏览插件）
-    pub provider: PluginId,
-    /// 解析者插件（如 Markdown 插件）
-    pub parser: PluginId,
-}
-```
-
-**设计原理**：
-- 记录 Block 的原始来源
-- 支持批注追踪：批注可以定位到原始文件的具体行
-- 支持多文件拼接：区分提供者和解析者
-
-### 来源追踪流程
-
-```mermaid
-sequenceDiagram
-    participant User as 用户
-    participant AN as 批注插件
-    participant Core as 核心系统
-    participant Doc as Document
-    
-    User->>AN: 选中文字，创建批注
-    AN->>Core: 获取选中 Block
-    Core->>Doc: 查找 Block
-    Doc-->>Core: Block { source, ... }
-    Core-->>AN: Block + SourceInfo
-    
-    Note over AN: 从 SourceInfo 获取<br/>原始文件路径和行号
-    
-    AN->>AN: 保存批注<br/>文件: main.md<br/>行号: 42-45
 ```
 
 ---
 
-## 行内内容
+## 核心 Block 类型
 
-### Inline
+Pajo 内置 9 种核心 Block 类型：
 
-```rust
-/// 行内内容
-#[derive(Clone, Debug, Default)]
-pub struct Inline {
-    /// 行内片段序列
-    pub spans: Vec<Span>,
-}
+| Block 类型 | 内容 Trait | 特有字段 | block_type_id |
+|-----------|-----------|---------|---------------|
+| HeadingBlock | TextContent | `level: u8` | `"heading"` |
+| ParagraphBlock | TextContent | - | `"paragraph"` |
+| CodeBlock | RawContent | `language: Option<String>` | `"code"` |
+| QuoteBlock | ContainerContent | - | `"quote"` |
+| ListBlock | ContainerContent | `ordered: bool`, `start: usize` | `"list"` |
+| ListItemBlock | ContainerContent | `marker`, `checked` | `"list_item"` |
+| ImageBlock | - | `source`, `alt`, `title` | `"image"` |
+| TableBlock | - | `headers`, `rows`, `alignments` | `"table"` |
+| ThematicBreakBlock | - | - | `"thematic_break"` |
 
-impl Inline {
-    /// 创建空内容
-    pub fn empty() -> Self {
-        Self { spans: vec![] }
-    }
-    
-    /// 从纯文本创建
-    pub fn text(s: impl Into<String>) -> Self {
-        Self { spans: vec![Span::Text(s.into())] }
-    }
-    
-    /// 获取纯文本
-    pub fn as_plain_text(&self) -> String {
-        self.spans.iter().map(|s| s.as_str()).collect()
-    }
-}
-```
+详细结构定义见 [内置数据结构 - Block 类型](built-in-types.md#核心-block-类型)。
 
-### Span
+---
+
+## Inline Enum
+
+Inline 是核心提供的数据结构，表示行内富文本内容。
+
+### 定义
 
 ```rust
-/// 行内片段
-pub enum Span {
-    /// 纯文本
-    Text(String),
-    /// 强调（斜体）
-    Emphasis(Inline),
-    /// 加粗
-    Strong(Inline),
-    /// 行内代码
+pub enum Inline {
+    Text { content: String, format: TextFormat },
+    Strong(Vec<Inline>),
+    Emphasis(Vec<Inline>),
+    Strikethrough(Vec<Inline>),
     Code(String),
-    /// 链接
     Link { text: String, target: LinkTarget },
-    /// 图片（行内）
     Image { source: ImageSource, alt: String },
-    /// 附件引用
-    AttachmentRef { text: String, attachment: Attachment },
-}
-
-impl Span {
-    /// 获取纯文本
-    pub fn as_str(&self) -> String {
-        match self {
-            Span::Text(s) => s.clone(),
-            Span::Emphasis(inner) => inner.as_plain_text(),
-            Span::Strong(inner) => inner.as_plain_text(),
-            Span::Code(s) => s.clone(),
-            Span::Link { text, .. } => text.clone(),
-            Span::Image { alt, .. } => alt.clone(),
-            Span::AttachmentRef { text, .. } => text.clone(),
-        }
-    }
+    Emoji(String),
+    LineBreak,
+    SoftBreak,
 }
 ```
+
+### 变体说明
+
+| 变体 | 嵌套支持 | 说明 |
+|------|---------|------|
+| `Text` | 否 | 带格式的文本 |
+| `Strong` | **是** | 粗体 |
+| `Emphasis` | **是** | 斜体 |
+| `Strikethrough` | **是** | 删除线 |
+| `Code` | 否 | 行内代码 |
+| `Link` | 否 | 超链接 |
+| `Image` | 否 | 行内图片 |
+| `Emoji` | 否 | 表情符号 |
+| `LineBreak` | 否 | 硬换行 |
+| `SoftBreak` | 否 | 软换行 |
+
+详细定义见 [内置数据结构 - Inline Enum](built-in-types.md#inline-enum)。
 
 ---
 
 ## 辅助类型
 
+### BlockId
+
+```rust
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BlockId(pub Uuid);
+```
+
+运行时生成的 UUID，用于标识块实例。每次解析文档时重新生成，不持久化。
+
+### SourceInfo
+
+```rust
+pub struct SourceInfo {
+    pub file: PathBuf,
+    pub line_range: Range<usize>,
+    pub provider: PluginId,
+    pub parser: PluginId,
+}
+```
+
+记录 Block 的原始来源，用于批注定位和多文件拼接。
+
 ### ImageSource
 
 ```rust
-/// 图片来源
 pub enum ImageSource {
-    /// 本地文件路径
     Path(PathBuf),
-    /// 网络链接
     Url(String),
-    /// 内嵌数据
     Data(Vec<u8>),
 }
 ```
 
+图片资源的来源类型。
+
 ### LinkTarget
 
 ```rust
-/// 链接目标
 pub enum LinkTarget {
-    /// 内部文档位置
     Internal(BlockId),
-    /// 外部链接
     External(String),
-    /// 文件路径
     File(PathBuf),
 }
 ```
 
-### Attachment
+链接目标类型。
+
+详细定义见 [内置数据结构 - 辅助类型](built-in-types.md#辅助类型)。
+
+---
+
+## Document
 
 ```rust
-/// 附件
-pub struct Attachment {
-    /// 附件标识
-    pub id: String,
-    /// 显示名称
-    pub name: String,
-    /// 附件类型
-    pub kind: AttachmentKind,
-}
-
-/// 附件类型
-pub enum AttachmentKind {
-    /// 文件
-    File { path: PathBuf },
-    /// URL
-    Url { url: String },
-    /// 内嵌数据
-    Embedded { data: Vec<u8> },
+pub struct Document {
+    pub blocks: Vec<Box<dyn Block>>,
 }
 ```
+
+Document 是块的容器，代表阅读区域显示的内容。可以来源于单个文件，也可以由多个文件拼接而成。
 
 ---
 
 ## 相关文档
 
-- [架构概览](overview.md)
-- [插件系统](plugin.md)
-- [插件协作](collaboration.md)
+- [内置数据结构](built-in-types.md) - Block 和 Inline 详细定义
+- [渲染系统](render.md) - BlockRenderer 基础架构
+- [插件系统](plugin.md) - 插件扩展点

@@ -17,8 +17,10 @@ docs/
 │   ├── overview.md              # 架构概览
 │   ├── core.md                  # 核心层设计
 │   ├── model.md                 # 数据模型
+│   ├── built-in-types.md        # 内置数据结构
 │   ├── plugin.md                # 插件系统
 │   ├── render.md                # 渲染系统
+│   ├── renderer-design.md       # 渲染器设计
 │   ├── event.md                 # 事件系统
 │   ├── resource.md              # 资源处理
 │   └── collaboration.md         # 插件协作
@@ -44,8 +46,10 @@ docs/
 | [架构概览](architecture/overview.md) | 系统架构和设计原则 |
 | [核心层设计](architecture/core.md) | 插件系统、注册表、主题系统 |
 | [数据模型](architecture/model.md) | Document、Block、SourceInfo |
+| [内置数据结构](architecture/built-in-types.md) | 内置 Block 类型、Inline Enum |
 | [插件系统](architecture/plugin.md) | Parser、BlockRenderer、ResourceHandler、EventHandler |
 | [渲染系统](architecture/render.md) | 渲染器注册表、内置渲染器 |
+| [渲染器设计](architecture/renderer-design.md) | 各类型 Block 渲染器详细设计 |
 | [事件系统](architecture/event.md) | AppEvent、UserEvent、EventDispatcher |
 | [资源处理](architecture/resource.md) | ResourceHandler、图片处理 |
 | [插件协作](architecture/collaboration.md) | 多文件拼接、来源追踪 |

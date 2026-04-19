@@ -1,342 +1,283 @@
 # 渲染系统
 
-本文档详细描述 Pajo 的渲染系统设计。
+本文档描述 Pajo 的渲染系统基础架构。各类型 Block 的渲染器详细设计见 [渲染器设计](renderer-design.md)。
 
 ---
 
-## 设计理念
-
-### 内置渲染器不可覆盖
-
-内置块类型（Heading、Paragraph、Code 等）使用内置渲染器，插件不可覆盖。这保证了核心行为的稳定性。
-
-### 插件自定义块
-
-插件可以定义自己的块类型（BlockKind::Custom），并注册对应的渲染器。插件完全控制自定义块的渲染逻辑。
-
----
-
-## 渲染器注册表
+## 核心架构
 
 ```mermaid
-flowchart TB
-    subgraph Registry["渲染器注册表"]
-        Builtin["内置渲染器<br/>HeadingRenderer<br/>ParagraphRenderer<br/>CodeRenderer<br/>..."]
-        Custom["自定义渲染器<br/>yaml_front_matter → YamlRenderer<br/>mermaid → MermaidRenderer"]
-    end
+flowchart TD
+    Load["文档加载"] --> Create["为每个 Block 创建独立的 Renderer 实例"]
+    Create --> Frame["每帧执行"]
+    Frame --> Update["update() 所有 Renderer"]
+    Frame --> Render["render() 仅视口内的 Renderer"]
     
-    subgraph Render["渲染流程"]
-        Block["Block"] --> Check{"块类型?"}
-        Check -->|"内置"| Builtin
-        Check -->|"Custom"| Lookup["查找注册表"]
-        Lookup --> Found{"找到?"}
-        Found -->|"是"| Custom
-        Found -->|"否"| Default["默认占位"]
-    end
+    style Update fill:#e1f5fe
+    style Render fill:#e8f5e9
 ```
 
+---
+
+## BlockRenderer Trait
+
+每个 Block 对应一个 Renderer 实例，生命周期与文档相同。
+
+> **设计说明**：Rust trait 无法定义构造方法（如 `new()`），因此 Renderer 实例的创建由 [BlockRendererFactory](#blockrendererfactory) 工厂负责。这是一种**工厂模式**，将实例创建逻辑与 trait 定义分离。
+
+### 定义
+
 ```rust
-/// 渲染器注册表
-pub struct RendererRegistry {
-    /// 自定义块渲染器
-    custom_renderers: HashMap<String, Vec<Box<dyn BlockRenderer>>>,
-    /// 内置渲染器
-    builtin: BuiltinRenderers,
+/// 块渲染器 - 每个 Block 对应一个实例
+pub trait BlockRenderer: Send {
+    /// 渲染到屏幕（仅在视口内时调用）
+    fn render(&mut self, ctx: &mut dyn RenderContext);
+    
+    /// 是否需要持续更新
+    fn needs_update(&self) -> bool { false }
+    
+    /// 每帧更新（无论是否在视口内都调用）
+    /// 用于：动画、异步任务、状态同步等
+    fn update(&mut self);
+    
+    /// 估计高度（用于虚拟化计算）
+    fn estimate_height(&self, available_width: f32) -> f32;
+}
+```
+
+### 设计原理
+
+| 方法 | 说明 |
+|------|------|
+| `render(ctx)` | 渲染到屏幕，仅在视口内调用 |
+| `needs_update()` | 是否需要每帧更新 |
+| `update()` | 每帧更新，视口外也调用 |
+| `estimate_height(width)` | 预估高度，用于虚拟化 |
+
+### 实例创建
+
+Renderer 实例通过 `BlockRendererFactory.create()` 创建，而非直接调用构造方法：
+
+```rust
+// 由 RendererManager 调用工厂创建实例
+let renderer = factory.create(block);
+```
+
+### 示例：ParagraphRenderer
+
+```rust
+pub struct ParagraphRenderer {
+    block: ParagraphBlock,
 }
 
-impl RendererRegistry {
-    /// 注册自定义块渲染器
-    pub fn register(&mut self, block_type: &str, renderer: Box<dyn BlockRenderer>) -> Result<(), RegisterError> {
-        if BUILTIN_BLOCK_TYPES.contains(&block_type) {
-            return Err(RegisterError::CannotOverrideBuiltin(block_type.to_string()));
+impl BlockRenderer for ParagraphRenderer {
+    fn render(&mut self, ctx: &mut dyn RenderContext) {
+        for inline in &self.block.inlines {
+            self.render_inline(inline, ctx);
         }
-        
-        let renderers = self.custom_renderers.entry(block_type.to_string()).or_default();
-        renderers.push(renderer);
-        renderers.sort_by(|a, b| b.priority().cmp(&a.priority()));
-        Ok(())
     }
     
-    /// 渲染块
-    pub fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult {
-        match &block.kind {
-            BlockKind::Custom(custom) => {
-                if let Some(renderers) = self.custom_renderers.get(&custom.block_type) {
-                    for renderer in renderers {
-                        if renderer.supports(block) {
-                            let result = renderer.render(block, ctx);
-                            if !matches!(result, RenderResult::UseDefault) {
-                                return result;
-                            }
-                        }
-                    }
+    fn render_inline(&self, inline: &Inline, ctx: &mut dyn RenderContext) {
+        match inline {
+            Inline::Text(text) => ctx.label(text),
+            Inline::Strong(children) => {
+                ctx.push_style(Style::Bold);
+                for child in children {
+                    self.render_inline(child, ctx);
                 }
-                // 默认占位渲染
-                ctx.ui.label(&format!("[未知块类型: {}]", custom.block_type));
-                RenderResult::Ok
+                ctx.pop_style();
             }
-            _ => self.builtin.render(block, ctx),
+            Inline::Emphasis(children) => {
+                ctx.push_style(Style::Italic);
+                for child in children {
+                    self.render_inline(child, ctx);
+                }
+                ctx.pop_style();
+            }
+            Inline::Code(text) => {
+                ctx.push_style(Style::Code);
+                ctx.label(text);
+                ctx.pop_style();
+            }
+            Inline::Link { text, target } => {
+                if ctx.button(text).clicked() {
+                    ctx.emit_event(UIEvent::OpenLink(target.clone()));
+                }
+            }
+            Inline::Image { source, .. } => {
+                ctx.image(source);
+            }
+            Inline::Emoji(emoji) => {
+                ctx.label(emoji);
+            }
+            Inline::LineBreak => { /* 处理换行 */ }
         }
+    }
+    
+    fn estimate_height(&self, available_width: f32) -> f32 {
+        // 根据文本长度和宽度计算行数
+        24.0
     }
 }
 ```
 
 ---
 
-## 内置渲染器
+## RenderContext Trait
 
-### BuiltinRenderers
+渲染上下文提供基础绘制能力。
 
-```rust
-/// 内置渲染器集合
-pub struct BuiltinRenderers {
-    heading: HeadingRenderer,
-    paragraph: ParagraphRenderer,
-    code: CodeRenderer,
-    quote: QuoteRenderer,
-    list: ListRenderer,
-    image: ImageRenderer,
-    table: TableRenderer,
-    divider: DividerRenderer,
-    collapsible: CollapsibleRenderer,
-    attachment: AttachmentRenderer,
-}
-
-impl BuiltinRenderers {
-    /// 渲染块
-    pub fn render(&self, block: &Block, ctx: &mut RenderContext) -> RenderResult {
-        match &block.kind {
-            BlockKind::Heading { .. } => self.heading.render(block, ctx),
-            BlockKind::Paragraph { .. } => self.paragraph.render(block, ctx),
-            BlockKind::Code { .. } => self.code.render(block, ctx),
-            BlockKind::Quote { .. } => self.quote.render(block, ctx),
-            BlockKind::ListItem { .. } => self.list.render(block, ctx),
-            BlockKind::Image { .. } => self.image.render(block, ctx),
-            BlockKind::Table { .. } => self.table.render(block, ctx),
-            BlockKind::Divider => self.divider.render(block, ctx),
-            BlockKind::Collapsible { .. } => self.collapsible.render(block, ctx),
-            BlockKind::Attachment { .. } => self.attachment.render(block, ctx),
-            _ => RenderResult::UseDefault,
-        }
-    }
-}
-```
-
-### 示例：HeadingRenderer
+### 定义
 
 ```rust
-struct HeadingRenderer;
-
-impl HeadingRenderer {
-    fn render<Ctx: EguiRenderContext>(&self, block: &Block, ctx: &mut Ctx) -> RenderResult {
-        if let BlockKind::Heading { level, content } = &block.kind {
-            let theme = ctx.concrete_theme();
-            let size = match level {
-                1 => 28.0,
-                2 => 24.0,
-                3 => 20.0,
-                4 => 18.0,
-                5 => 16.0,
-                _ => 14.0,
-            };
-            
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
-            ctx.egui_ui().label(
-                egui::RichText::new(content.as_plain_text())
-                    .size(size)
-                    .strong()
-                    .color(theme.colors.heading)
-            );
-            ctx.egui_ui().add_space(theme.spacing.heading_gap);
-            
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
-        }
-    }
-}
-```
-
-### 示例：CodeRenderer
-
-```rust
-struct CodeRenderer;
-
-impl CodeRenderer {
-    fn render<Ctx: EguiRenderContext>(&self, block: &Block, ctx: &mut Ctx) -> RenderResult {
-        if let BlockKind::Code { language, source } = &block.kind {
-            let theme = ctx.concrete_theme();
-            
-            egui::Frame::none()
-                .fill(theme.colors.code_background)
-                .inner_margin(theme.spacing.code_padding)
-                .rounding(4.0)
-                .show(ctx.egui_ui(), |ui| {
-                    // 语言标签
-                    if let Some(lang) = language {
-                        ui.label(egui::RichText::new(lang).small().weak());
-                    }
-                    
-                    // 代码内容（可滚动）
-                    egui::ScrollArea::vertical()
-                        .max_height(400.0)
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(
-                                egui::RichText::new(source)
-                                    .font(egui::TextStyle::Monospace.resolve(ui.style()))
-                                    .color(theme.colors.code_text)
-                            ));
-                        });
-                });
-            
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
-        }
-    }
-}
-```
-
----
-
-## RenderContext trait
-
-### 接口定义
-
-```rust
-/// 渲染上下文 trait
-/// 
-/// 提供渲染块所需的所有信息和操作。
-/// 
-/// # 设计说明
-/// 这是一个抽象接口，将渲染逻辑与具体的 GUI 框架解耦。
-/// 具体的实现由 pajo crate 提供，封装 egui 等框架的具体操作。
+/// 渲染上下文 - 提供基础绘制能力
 pub trait RenderContext {
-    /// 获取当前主题
+    /// 基础绘制
+    fn label(&mut self, text: &str);
+    fn image(&mut self, data: &ImageData);
+    fn button(&mut self, text: &str) -> ButtonResponse;
+    
+    /// 样式控制
+    fn push_style(&mut self, style: Style);
+    fn pop_style(&mut self);
+    
+    /// 布局信息（只读）
+    fn available_width(&self) -> f32;
     fn theme(&self) -> &dyn Theme;
     
-    /// 获取当前文档
-    fn document(&self) -> &Document;
-    
-    /// 获取当前块 ID
-    fn current_block_id(&self) -> &BlockId;
-    
-    /// 添加垂直间距
-    fn add_space(&mut self, amount: f32);
-    
-    /// 渲染文本标签
-    fn label(&mut self, text: &str);
-    
-    /// 获取可用宽度
-    fn available_width(&self) -> f32;
-    
-    /// 获取可用矩形区域
-    fn available_rect(&self) -> Rect;
+    /// 事件
+    fn emit_event(&self, event: UIEvent);
 }
 ```
 
-### pajo crate 中的具体实现
+### 设计原理
 
-在 `pajo` crate 中，`RenderContext` trait 有一个具体的实现：
-
-```rust
-/// 渲染上下文
-/// 
-/// 提供块渲染器访问渲染环境的能力。
-pub struct RenderContext<'a> {
-    /// egui UI 上下文
-    pub ui: &'a mut Ui,
-    /// 当前主题
-    pub theme: &'a Theme,
-    /// 当前文档
-    pub document: &'a Document,
-    /// 当前块 ID
-    pub current_block_id: BlockId,
-}
-
-impl RenderContextTrait for RenderContext<'_> {
-    fn theme(&self) -> &dyn ThemeTrait {
-        self.theme
-    }
-    
-    fn document(&self) -> &Document {
-        self.document
-    }
-    
-    fn current_block_id(&self) -> &BlockId {
-        &self.current_block_id
-    }
-    
-    fn add_space(&mut self, amount: f32) {
-        self.ui.add_space(amount);
-    }
-    
-    fn label(&mut self, text: &str) {
-        self.ui.label(text);
-    }
-    
-    fn available_width(&self) -> f32 {
-        self.ui.available_width()
-    }
-    
-    fn available_rect(&self) -> Rect {
-        let rect = self.ui.available_rect();
-        Rect::new(rect.min.x, rect.min.y, rect.max.x, rect.max.y)
-    }
-}
-```
-
-### EguiRenderContext 扩展 trait
-
-内置渲染器需要访问 egui 特定的功能，因此 `pajo` crate 提供了扩展 trait：
-
-```rust
-/// egui 渲染上下文扩展
-/// 
-/// 提供对 egui UI 和具体 Theme 类型的访问。
-/// 内置渲染器使用此 trait 来访问 egui 特定的功能。
-pub trait EguiRenderContext: RenderContext {
-    /// 获取 egui UI 引用
-    fn egui_ui(&mut self) -> &mut Ui;
-    
-    /// 获取具体的 Theme 结构体引用
-    fn concrete_theme(&self) -> &Theme;
-}
-
-impl EguiRenderContext for RenderContext<'_> {
-    fn egui_ui(&mut self) -> &mut Ui {
-        self.ui
-    }
-    
-    fn concrete_theme(&self) -> &Theme {
-        self.theme
-    }
-}
-```
+| 方法 | 说明 |
+|------|------|
+| `label(text)` | 渲染文本标签 |
+| `image(data)` | 渲染图片 |
+| `button(text)` | 渲染按钮，返回点击状态 |
+| `push_style(style)` | 推送样式（粗体、斜体等） |
+| `pop_style()` | 弹出样式 |
+| `available_width()` | 获取可用宽度 |
+| `theme()` | 获取当前主题 |
+| `emit_event(event)` | 触发事件 |
 
 ---
 
-## 自定义块渲染流程
+## RendererManager
 
-```mermaid
-sequenceDiagram
-    participant Core as 核心系统
-    participant RR as 渲染器注册表
-    participant Plugin as 插件渲染器
+RendererManager 管理所有 Block 的 Renderer 实例。
+
+### 定义
+
+```rust
+/// 管理所有 Block 的 Renderer 实例
+pub struct RendererManager {
+    /// Block ID → Renderer 实例（文档加载时一次性创建）
+    renderers: HashMap<BlockId, Box<dyn BlockRenderer>>,
     
-    Core->>RR: render(Block::Custom)
-    RR->>RR: 查找 block_type 对应的渲染器
-    RR->>Plugin: render(block, ctx)
-    Plugin->>Plugin: 解析 custom.data
-    Plugin->>Plugin: 渲染内容
-    Plugin->>RR: RenderResult::Ok
-    RR->>Core: 渲染完成
+    /// 当前视口可见的 Block ID 列表
+    visible_ids: Vec<BlockId>,
+}
+
+impl RendererManager {
+    /// 文档加载时：为每个 Block 创建 Renderer
+    pub fn load_document(&mut self, doc: &Document) {
+        for block in &doc.blocks {
+            let renderer = create_renderer(block);
+            self.renderers.insert(block.id(), renderer);
+        }
+    }
+    
+    /// 每帧更新：所有 Renderer（支持异步任务）
+    pub fn update_all(&mut self) {
+        for renderer in self.renderers.values_mut() {
+            if renderer.needs_update() {
+                renderer.update();
+            }
+        }
+    }
+    
+    /// 每帧渲染：仅视口内的 Renderer
+    pub fn render_viewport(&mut self, ctx: &mut dyn RenderContext) {
+        for id in &self.visible_ids {
+            if let Some(renderer) = self.renderers.get_mut(id) {
+                renderer.render(ctx);
+            }
+        }
+    }
+    
+    /// 滚动时更新视口
+    pub fn on_scroll(&mut self, new_range: Range<usize>, blocks: &[Box<dyn Block>]) {
+        self.visible_ids = blocks[new_range]
+            .iter()
+            .map(|b| b.id())
+            .collect();
+    }
+}
 ```
+
+### 设计原理
+
+| 方法 | 说明 |
+|------|------|
+| `load_document(doc)` | 文档加载时为每个 Block 创建 Renderer |
+| `update_all()` | 每帧更新所有 Renderer（包括视口外） |
+| `render_viewport(ctx)` | 每帧仅渲染视口内的 Renderer |
+| `on_scroll(range, blocks)` | 滚动时更新可见 Block 列表 |
+
+---
+
+## BlockRendererFactory
+
+BlockRendererFactory 用于创建特定类型 Block 的 Renderer。
+
+### 定义
+
+```rust
+/// 块渲染器工厂
+pub trait BlockRendererFactory: Send + Sync {
+    /// 支持的块类型标识符
+    fn block_type_id(&self) -> &'static str;
+    
+    /// 优先级（数值越大优先级越高）
+    fn priority(&self) -> i32;
+    
+    /// 创建渲染器实例
+    fn create(&self, block: &dyn Block) -> Box<dyn BlockRenderer>;
+}
+```
+
+### 设计原理
+
+| 方法 | 说明 |
+|------|------|
+| `block_type_id()` | 返回支持的块类型（如 "heading", "paragraph"） |
+| `priority()` | 优先级，高优先级可覆盖低优先级 |
+| `create(block)` | 为指定 Block 创建 Renderer 实例 |
+
+---
+
+## 视口外更新机制
+
+视口外的 Block 不调用 `render()`，但仍然调用 `update()`：
+
+### 原因
+
+1. **性能**: 避免绘制不可见内容，减少 GPU 负载
+2. **功能完整性**: GIF 动画、异步加载等任务在后台继续执行
+3. **用户体验**: 滚动回来时内容已准备就绪，无需等待加载
+
+### 示例场景
+
+- **GIF 动画块**: 视口外继续解码帧，视口内直接显示当前帧
+- **网页摘要块**: 视口外继续异步加载，加载完成后立即显示
 
 ---
 
 ## 相关文档
 
 - [架构概览](overview.md)
+- [数据模型](model.md)
 - [插件系统](plugin.md)
-- [事件系统](event.md)

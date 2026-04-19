@@ -13,10 +13,19 @@
 | 英文 | Block |
 | 中文 | 块 |
 | 定义 | 文档内容的基本单元，占据整行，垂直排列。类似 Markdown 的块级元素。 |
-| 使用场景 | 文档内容组织、渲染、批注绑定 |
-| 代码映射 | `struct Block` |
+| 使用场景 | 文档内容组织、渲染、交互 |
+| 代码映射 | `trait Block` |
 
-**说明**：Block 是 Pajo 文档模型的唯一内容单元。每个 Block 都有唯一标识（BlockId）、内容类型（BlockKind）、元数据（BlockMeta）和来源信息（SourceInfo）。
+**说明**：Block 是插件扩展的主要接口。每个 Block 都有唯一标识（BlockId）、类型标识（block_type_id）和来源信息（SourceInfo）。Block 是源文件的只读抽象，不保存运行时状态。
+
+**方法**：
+- `id()` - 获取块 ID
+- `source()` - 获取来源信息
+- `block_type_id()` - 获取类型标识（如 "heading", "paragraph"）
+- `heading_level()` - 获取标题层级（用于大纲导航）
+- `as_any()` - 向下转型为具体类型
+
+**内置类型**：HeadingBlock、ParagraphBlock、CodeBlock、QuoteBlock、ListBlock、ListItemBlock、ImageBlock、TableBlock、ThematicBreakBlock。详见 [内置数据结构](architecture/built-in-types.md)。
 
 ---
 
@@ -26,40 +35,31 @@
 |------|-----|
 | 英文 | BlockId |
 | 中文 | 块标识 |
-| 定义 | 块的唯一标识符，使用 UUID 实现。用于批注绑定、点击定位、状态管理。 |
-| 使用场景 | 批注系统、事件处理、状态持久化 |
+| 定义 | 块的唯一标识符，使用 UUID 实现。用于运行时引用和状态管理。 |
+| 使用场景 | 事件处理、状态管理、渲染器关联 |
 | 代码映射 | `struct BlockId(Uuid)` |
+
+**说明**：BlockId 仅用于运行时，不用于持久化。批注使用 SourceInfo（file + line_range）定位。
 
 ---
 
-### BlockKind / 块类型
+### SourceInfo / 来源信息
 
 | 属性 | 值 |
 |------|-----|
-| 英文 | BlockKind |
-| 中文 | 块类型 |
-| 定义 | 块的内容类型枚举，定义块的具体形式（标题、段落、代码块、图片等）。 |
-| 使用场景 | 渲染分发、内容解析 |
-| 代码映射 | `enum BlockKind` |
+| 英文 | SourceInfo |
+| 中文 | 来源信息 |
+| 定义 | 记录 Block 的原始来源，包括文件路径、行号范围、提供者插件、解析者插件。 |
+| 使用场景 | 批注追踪、来源定位、多文件拼接 |
+| 代码映射 | `struct SourceInfo` |
 
-**注意**：统一使用 `BlockKind`，不使用 `BlockContent`。
+**字段**：
+- `file: PathBuf` - 原始文件路径
+- `line_range: Range<usize>` - 原始行号范围
+- `provider: PluginId` - 提供者插件（如文件夹浏览插件）
+- `parser: PluginId` - 解析者插件（如 Markdown 插件）
 
-**内置类型**：
-- `Heading` - 标题
-- `Paragraph` - 段落
-- `Code` - 代码块
-- `Quote` - 引用块
-- `ListItem` - 列表项
-- `Image` - 图片
-- `Table` - 表格
-- `Divider` - 分隔线
-- `Collapsible` - 可折叠容器
-- `Attachment` - 附件
-- `Custom` - 自定义块（插件扩展）
-
----
-
-### Document / 文档
+**重要**：批注使用 SourceInfo 定位，而非 BlockId。
 
 | 属性 | 值 |
 |------|-----|
@@ -69,7 +69,7 @@
 | 使用场景 | 文档加载、内容管理 |
 | 代码映射 | `struct Document` |
 
-**说明**：Document 可以来源于单个文件，也可以由多个文件拼接而成（如文件夹浏览插件）。
+**说明**：Document 可以来源于单个文件，也可以由多个文件拼接而成（如文件夹浏览插件）。blocks 使用 `Vec<Box<dyn Block>>` 存储。
 
 ---
 
@@ -105,6 +105,8 @@
 - `provider: PluginId` - 提供者插件（如文件夹浏览插件）
 - `parser: PluginId` - 解析者插件（如 Markdown 插件）
 
+**重要**：批注使用 SourceInfo 定位，而非 BlockId。
+
 ---
 
 ### Inline / 行内内容
@@ -113,21 +115,23 @@
 |------|-----|
 | 英文 | Inline |
 | 中文 | 行内内容 |
-| 定义 | 块内部的文本内容，由一组 Span 组成。只在 Block 内部出现。 |
+| 定义 | 核心提供的数据结构，表示行内富文本内容。插件可以选择使用或不使用。 |
 | 使用场景 | 富文本渲染、文本选择 |
-| 代码映射 | `struct Inline` |
+| 代码映射 | `enum Inline` |
 
----
+**变体**：
+- `Text { content, format }` - 带格式的文本
+- `Strong(Vec<Inline>)` - 粗体（支持嵌套）
+- `Emphasis(Vec<Inline>)` - 斜体（支持嵌套）
+- `Strikethrough(Vec<Inline>)` - 删除线（支持嵌套）
+- `Code(String)` - 行内代码
+- `Link { text, target }` - 链接
+- `Image { source, alt }` - 行内图片
+- `Emoji(String)` - 表情符号
+- `LineBreak` - 硬换行
+- `SoftBreak` - 软换行
 
-### Span / 行内片段
-
-| 属性 | 值 |
-|------|-----|
-| 英文 | Span |
-| 中文 | 行内片段 |
-| 定义 | 行内内容的基本单元，可以是纯文本、强调、加粗、链接等。 |
-| 使用场景 | 富文本渲染、文本选择 |
-| 代码映射 | `enum Span` |
+**说明**：使用 enum 保证编译期类型安全。Strong/Emphasis/Strikethrough 使用 `Vec<Inline>` 支持嵌套。
 
 ---
 
@@ -170,8 +174,9 @@
 | 代码映射 | `trait Parser` |
 
 **方法**：
-- `extensions()` - 支持的文件扩展名
-- `parse(path, ctx)` - 解析文件，返回 Block 序列
+- `name()` - 解析器名称
+- `supported_extensions()` - 支持的文件扩展名
+- `parse(source, path)` - 解析文件内容，返回 Block 序列
 
 ---
 
@@ -181,11 +186,36 @@
 |------|-----|
 | 英文 | BlockRenderer |
 | 中文 | 块渲染器 |
-| 定义 | 将 Block 渲染为视觉输出的插件接口。 |
-| 使用场景 | 自定义块渲染 |
+| 定义 | 将 Block 渲染为视觉输出的接口。每个 Block 对应一个独立实例。 |
+| 使用场景 | 块渲染、自定义渲染逻辑 |
 | 代码映射 | `trait BlockRenderer` |
 
-**关键约束**：内置块类型（Heading、Paragraph 等）使用内置渲染器，插件不可覆盖。插件只能为 `BlockKind::Custom` 注册渲染器。
+**方法**：
+- `render(ctx)` - 渲染块
+- `needs_update()` - 是否需要更新
+- `update()` - 更新状态（每帧调用，包括视口外）
+- `estimate_height(width)` - 预估高度（用于虚拟化）
+
+**说明**：新架构中每个 Block 有独立的 Renderer 实例，生命周期与文档相同。Renderer 实例由 `BlockRendererFactory.create()` 创建，而非直接调用构造方法（Rust trait 无法定义构造方法）。
+
+---
+
+### BlockRendererFactory / 块渲染器工厂
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | BlockRendererFactory |
+| 中文 | 块渲染器工厂 |
+| 定义 | 为特定块类型创建 Renderer 实例的工厂接口。 |
+| 使用场景 | 渲染器注册、插件扩展 |
+| 代码映射 | `trait BlockRendererFactory` |
+
+**方法**：
+- `block_type_id()` - 支持的块类型标识符
+- `priority()` - 优先级（高优先级覆盖低优先级）
+- `create(block)` - 创建渲染器实例
+
+**说明**：新架构允许插件通过更高优先级覆盖内置渲染器。
 
 ---
 
@@ -202,7 +232,9 @@
 **方法**：
 - `mime_types()` - 支持的 MIME 类型
 - `extensions()` - 支持的文件扩展名
-- `load(source)` - 加载资源，返回纹理句柄
+- `load(source)` - 加载资源，返回原始字节数据（`Vec<u8>`）
+
+**说明**：`load()` 返回 `Vec<u8>` 而非 GUI 框架特定的类型，因为 pajo-core 不能依赖任何 GUI 框架。上层负责将字节数据转换为具体的纹理或图片对象。
 
 ---
 
@@ -215,6 +247,18 @@
 | 定义 | 响应用户交互事件的插件接口。 |
 | 使用场景 | 批注功能、交互响应 |
 | 代码映射 | `trait EventHandler` |
+
+---
+
+### PanelProvider / 面板提供者
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | PanelProvider |
+| 中文 | 面板提供者 |
+| 定义 | 提供侧边栏或底部栏面板的插件接口。 |
+| 使用场景 | 大纲面板、搜索面板、批注面板 |
+| 代码映射 | `trait PanelProvider` |
 
 ---
 
@@ -252,7 +296,6 @@
 - `TextSelect` - 文本被选择
 - `CollapseToggle` - 折叠状态变化
 - `LinkClick` - 链接被点击
-- `AttachmentTrigger` - 附件被触发
 
 **注意**：区分 `AppEvent`（应用事件）和 `UserEvent`（用户交互事件）。
 
@@ -278,9 +321,19 @@
 |------|-----|
 | 英文 | RenderContext |
 | 中文 | 渲染上下文 |
-| 定义 | 传递给渲染器的上下文信息，包含 UI 上下文、主题、事件分发器等。 |
+| 定义 | 传递给渲染器的上下文信息，提供基础绘制能力。 |
 | 使用场景 | 块渲染 |
-| 代码映射 | `struct RenderContext` |
+| 代码映射 | `trait RenderContext` |
+
+**方法**：
+- `label(text)` - 渲染文本标签
+- `image(data)` - 渲染图片
+- `button(text)` - 渲染按钮，返回点击状态
+- `push_style(style)` - 推送样式（粗体、斜体等）
+- `pop_style()` - 弹出样式
+- `available_width()` - 获取可用宽度
+- `theme()` - 获取当前主题
+- `emit_event(event)` - 触发事件
 
 ---
 
@@ -290,9 +343,27 @@
 |------|-----|
 | 英文 | RendererRegistry |
 | 中文 | 渲染器注册表 |
-| 定义 | 管理块渲染器注册和查找的核心组件。 |
+| 定义 | 管理块渲染器工厂注册和查找的核心组件。 |
 | 使用场景 | 渲染器管理、渲染分发 |
 | 代码映射 | `struct RendererRegistry` |
+
+---
+
+### RendererManager / 渲染器管理器
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | RendererManager |
+| 中文 | 渲染器管理器 |
+| 定义 | 管理所有 Block 的 Renderer 实例，处理更新和渲染。 |
+| 使用场景 | 渲染调度、虚拟化 |
+| 代码映射 | `struct RendererManager` |
+
+**方法**：
+- `load_document(doc)` - 文档加载时为每个 Block 创建 Renderer
+- `update_all()` - 每帧更新所有 Renderer（包括视口外）
+- `render_viewport(ctx)` - 每帧仅渲染视口内的 Renderer
+- `on_scroll(range, blocks)` - 滚动时更新可见 Block 列表
 
 ---
 
@@ -353,6 +424,44 @@
 
 ---
 
+## 主程序架构
+
+### Framework / 框架层
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | Framework |
+| 中文 | 框架层 |
+| 定义 | 提供基础设施，不处理业务逻辑。包括窗口管理、事件系统、主题系统、配置管理。 |
+| 使用场景 | 基础设施 |
+| 代码映射 | `pajo/src/framework/` |
+
+---
+
+### Engine / 引擎层
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | Engine |
+| 中文 | 引擎层 |
+| 定义 | 核心能力引擎。包括渲染引擎、布局引擎、资源管理、虚拟化。 |
+| 使用场景 | 核心能力 |
+| 代码映射 | `pajo/src/engine/` |
+
+---
+
+### Orchestrator / 协调层
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | Orchestrator |
+| 中文 | 协调层 |
+| 定义 | 连接框架、引擎和插件。包括插件生命周期、事件路由、文档加载协调、面板管理。 |
+| 使用场景 | 协调管理 |
+| 代码映射 | `pajo/src/orchestrator/` |
+
+---
+
 ## 术语使用规范
 
 ### 文档编写
@@ -375,13 +484,91 @@
 
 ---
 
+## 与旧架构的区别
+
+| 术语 | 旧架构 | 新架构 |
+|------|--------|--------|
+| Block | struct with BlockKind enum | trait |
+| Inline | struct with Vec<Span> | enum |
+| 批注定位 | BlockId | SourceInfo (file + line_range) |
+| 渲染器 | 共享实例 | 每个 Block 独立 |
+| 内置覆盖 | 不允许 | 允许（通过优先级） |
+
+---
+
 ## 废弃术语
 
 以下术语已废弃，不应再使用：
 
 | 废弃术语 | 替代术语 | 说明 |
 |----------|----------|------|
-| BlockContent | BlockKind | 统一使用 BlockKind |
-| Event | AppEvent 或 UserEvent | 根据上下文区分 |
-| EventType | AppEventType 或 UserEventType | 根据上下文区分 |
-| Position | InlinePosition 或 BlockId | 根据上下文区分 |
+| BlockMeta | - | 已从设计中移除，Block 不再保存运行时状态 |
+| BlockKind | block_type_id() | Block 改为 trait，使用方法获取类型 |
+| Span | Inline enum | Inline 改为 enum，不再需要 Span |
+| BlockContent | Inline | 统一使用 Inline |
+
+---
+
+## 新增术语
+
+### TextFormat / 文本格式
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | TextFormat |
+| 中文 | 文本格式 |
+| 定义 | 文本的样式格式，包括颜色、背景、字体大小等。 |
+| 使用场景 | Inline 渲染 |
+| 代码映射 | `struct TextFormat` |
+
+**字段**：`color`、`background`、`font_size`、`font_family`、`underline`、`superscript`、`subscript`
+
+---
+
+### TableCell / 表格单元格
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | TableCell |
+| 中文 | 表格单元格 |
+| 定义 | 表格的单元格，包含行内富文本内容。 |
+| 使用场景 | 表格渲染 |
+| 代码映射 | `struct TableCell` |
+
+---
+
+### ListItemMarker / 列表项标记
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | ListItemMarker |
+| 中文 | 列表项标记 |
+| 定义 | 列表项的标记类型，区分有序和无序列表。 |
+| 使用场景 | 列表渲染 |
+| 代码映射 | `enum ListItemMarker` |
+
+**变体**：
+- `Bullet(char)` - 无序列表标记（如 `*`, `-`, `+`）
+- `Number(usize)` - 有序列表序号
+
+---
+
+### ColumnAlignment / 列对齐
+
+| 属性 | 值 |
+|------|-----|
+| 英文 | ColumnAlignment |
+| 中文 | 列对齐 |
+| 定义 | 表格列的对齐方式。 |
+| 使用场景 | 表格渲染 |
+| 代码映射 | `enum ColumnAlignment` |
+
+**变体**：`Left`、`Center`、`Right`、`None`
+
+---
+
+## 相关文档
+
+- [架构概览](architecture/overview.md)
+- [数据模型](architecture/model.md)
+- [插件系统](architecture/plugin.md)
