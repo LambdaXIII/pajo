@@ -133,9 +133,9 @@ impl<'a> PluginApi<'a> {
     /// use pajo_core::event::EventDispatcher;
     ///
     /// let plugin_id = PluginId::new("my-plugin");
-    /// let mut parsers = pajo::plugin::ParserRegistry::new();
-    /// let mut renderers = pajo::plugin::RendererRegistry::new();
-    /// let mut handlers = pajo::plugin::ResourceHandlerRegistry::new();
+    /// let mut parsers = pajo_core::plugin::ParserRegistry::new();
+    /// let mut renderers = pajo_core::plugin::RendererRegistry::new();
+    /// let mut handlers = pajo_core::plugin::ResourceHandlerRegistry::new();
     /// let mut events = EventDispatcher::new();
     ///
     /// let api = PluginApi::new(

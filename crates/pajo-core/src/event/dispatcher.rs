@@ -153,7 +153,7 @@ impl EventDispatcher {
     ///
     /// let mut dispatcher = EventDispatcher::new();
     /// let doc = Document::welcome();
-    /// let ctx = pajo::event::EventContext::new(&doc);
+    /// let ctx = pajo_core::event::EventContext::new(&doc);
     ///
     /// let event = UserEvent::BlockClick {
     ///     block_id: BlockId::new(),

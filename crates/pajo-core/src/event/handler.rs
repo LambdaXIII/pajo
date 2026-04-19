@@ -76,7 +76,7 @@ pub trait EventHandler: Send + Sync {
     /// struct LinkHandler;
     ///
     /// impl EventHandler for LinkHandler {
-    ///     fn handle(&mut self, event: &pajo::event::UserEvent, ctx: &pajo::event::EventContext) {
+    /// fn handle(&mut self, event: &pajo_core::event::UserEvent, ctx: &pajo_core::event::EventContext) {
     ///         // 处理链接点击
     ///     }
     ///

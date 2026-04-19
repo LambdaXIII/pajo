@@ -48,7 +48,7 @@
 //!
 //! ### 开发插件
 //! ```no_run
-//! use pajo_core::plugin::{Plugin, PluginApi, PluginError, PluginId};
+//! use pajo_core::{Plugin, PluginApi, PluginError, PluginId};
 //!
 //! struct MyPlugin;
 //!

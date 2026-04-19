@@ -124,7 +124,7 @@
 //! struct CustomBlockRenderer;
 //!
 //! impl BlockRenderer for CustomBlockRenderer {
-//!     fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult
+//!     fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult {
 //!         // 渲染逻辑...
 //!         RenderResult::ok()
 //!     }
