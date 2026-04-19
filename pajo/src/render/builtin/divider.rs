@@ -2,7 +2,7 @@
 //!
 //! 本模块实现分隔线块（Divider）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -42,67 +42,74 @@ impl Default for DividerRenderer {
 }
 
 impl DividerRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Divider = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-
-            ctx.egui_ui().add_space(Self::SPACING);
-
-            let available_width = ctx.egui_ui().available_width();
-
-            let rect = ctx.egui_ui().available_rect_before_wrap();
-            let line_rect = egui::Rect::from_min_size(
-                rect.min,
-                egui::vec2(available_width, Self::LINE_HEIGHT),
-            );
-
-            ctx.egui_ui().painter().rect_filled(
-                line_rect,
-                0.0,
-                theme.colors.text_secondary,
-            );
-
-            ctx.egui_ui().add_space(Self::SPACING);
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染分隔线块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "divider" {
+            return RenderResult::UseDefault;
         }
+
+        let theme = ctx.concrete_theme().clone();
+
+        ctx.egui_ui().add_space(Self::SPACING);
+
+        let available_width = ctx.egui_ui().available_width();
+
+        let rect = ctx.egui_ui().available_rect_before_wrap();
+        let line_rect = egui::Rect::from_min_size(
+            rect.min,
+            egui::vec2(available_width, Self::LINE_HEIGHT),
+        );
+
+        ctx.egui_ui().painter().rect_filled(
+            line_rect,
+            0.0,
+            theme.colors.text_secondary,
+        );
+
+        ctx.egui_ui().add_space(Self::SPACING);
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Divider)
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "divider"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_divider_renderer_new() {
         let renderer = DividerRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::divider(),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("divider"));
     }
 
     #[test]
     fn test_divider_renderer_supports() {
         let renderer = DividerRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持分隔线块
-        let divider_block = Block::new(BlockKind::divider(), source.clone());
-        assert!(renderer.supports(&divider_block));
+        assert!(renderer.supports("divider"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("heading"));
     }
 }

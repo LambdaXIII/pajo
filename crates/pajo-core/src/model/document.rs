@@ -23,11 +23,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::block::Block;
+use super::block::{Block, HeadingBlock};
+use super::inline::Inline;
+use super::TextContent;
 use crate::core::{DocumentId, PluginId};
 
 /// 文档
@@ -37,23 +38,22 @@ use crate::core::{DocumentId, PluginId};
 /// # 字段说明
 /// - `id`: 文档唯一标识
 /// - `source`: 文档来源
-/// - `blocks`: 块序列
+/// - `blocks`: 块序列（使用 Box<dyn Block> 存储 trait 对象）
 /// - `metadata`: 元数据
 ///
 /// # 设计原理
 /// - Document 是阅读区域显示的唯一内容实体
 /// - Source 区分单文件和多文件组合
 /// - 多文件场景下，SubDocument 记录各部分的来源信息
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// - 使用 Box<dyn Block> 支持不同类型的块（包括插件定义的块）
 pub struct Document {
     /// 文档唯一标识
     pub id: DocumentId,
     /// 文档来源
     pub source: Source,
     /// 块序列
-    pub blocks: Arc<Vec<Block>>,
+    pub blocks: Vec<Box<dyn Block>>,
     /// 元数据
-    #[serde(default)]
     pub metadata: HashMap<String, String>,
 }
 
@@ -66,11 +66,11 @@ impl Document {
     ///
     /// # 返回值
     /// 返回带有新生成 ID 的文档
-    pub fn new(source: Source, blocks: Vec<Block>) -> Self {
+    pub fn new(source: Source, blocks: Vec<Box<dyn Block>>) -> Self {
         Self {
             id: DocumentId::new(),
             source,
-            blocks: Arc::new(blocks),
+            blocks,
             metadata: HashMap::new(),
         }
     }
@@ -81,11 +81,11 @@ impl Document {
     /// - `id`: 文档 ID
     /// - `source`: 文档来源
     /// - `blocks`: 块序列
-    pub fn with_id(id: DocumentId, source: Source, blocks: Vec<Block>) -> Self {
+    pub fn with_id(id: DocumentId, source: Source, blocks: Vec<Box<dyn Block>>) -> Self {
         Self {
             id,
             source,
-            blocks: Arc::new(blocks),
+            blocks,
             metadata: HashMap::new(),
         }
     }
@@ -114,7 +114,7 @@ impl Document {
     /// # 参数
     /// - `path`: 文件路径
     /// - `blocks`: 块序列
-    pub fn from_file(path: impl Into<PathBuf>, blocks: Vec<Block>) -> Self {
+    pub fn from_file(path: impl Into<PathBuf>, blocks: Vec<Box<dyn Block>>) -> Self {
         Self::new(Source::single(path), blocks)
     }
 
@@ -140,13 +140,13 @@ impl Document {
     ///
     /// # 参数
     /// - `index`: 块索引
-    pub fn get_block(&self, index: usize) -> Option<&Block> {
-        self.blocks.get(index)
+    pub fn get_block(&self, index: usize) -> Option<&dyn Block> {
+        self.blocks.get(index).map(|b| b.as_ref())
     }
 
     /// 获取块迭代器
-    pub fn iter_blocks(&self) -> impl Iterator<Item = &Block> {
-        self.blocks.iter()
+    pub fn iter_blocks(&self) -> impl Iterator<Item = &dyn Block> {
+        self.blocks.iter().map(|b| b.as_ref())
     }
 
     /// 根据 ID 查找块
@@ -156,15 +156,18 @@ impl Document {
     ///
     /// # 返回值
     /// 返回块的引用，如果未找到则返回 None。
-    pub fn find_block(&self, block_id: &crate::core::BlockId) -> Option<&Block> {
-        self.blocks.iter().find(|block| &block.id == block_id)
+    pub fn find_block(&self, block_id: &crate::core::BlockId) -> Option<&dyn Block> {
+        self.blocks
+            .iter()
+            .find(|block| block.id() == *block_id)
+            .map(|b| b.as_ref())
     }
 
     /// 获取块序列
     ///
     /// # 返回值
-    /// 返回块序列的切片引用。
-    pub fn blocks(&self) -> &[Block] {
+    /// 返回块序列的引用。
+    pub fn blocks(&self) -> &[Box<dyn Block>] {
         &self.blocks
     }
 
@@ -192,8 +195,14 @@ impl Document {
 
         // 尝试从第一个标题块获取
         for block in self.blocks.iter() {
-            if let super::block::BlockKind::Heading { content, .. } = &block.kind {
-                return Some(content.as_plain_text());
+            if block.heading_level().is_some() {
+                // 如果是标题块，尝试从 as_any 中获取内容
+                if let Some(heading) = block.as_any().downcast_ref::<HeadingBlock>() {
+                    let text = Inline::extract_plain_text(heading.inlines());
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
             }
         }
 
@@ -219,120 +228,14 @@ impl Document {
     ///
     /// # 返回值
     /// 返回预配置的欢迎文档实例
+    ///
+    /// # 注意
+    /// 由于 Block 现在是 trait，需要具体的块类型实现。
+    /// 此方法暂时返回空文档，实际内容应由插件提供。
     pub fn welcome() -> Self {
-        use super::block::{BlockKind, SourceInfo};
-        use super::inline::Inline;
-
-        let source = SourceInfo::core("welcome.md", 1..1);
-        let blocks = vec![
-            // 主标题
-            Block::new(
-                BlockKind::h1(Inline::text("Pajo（一页书）")),
-                source.clone(),
-            ),
-            // 副标题/简介
-            Block::new(
-                BlockKind::paragraph(Inline::text("一款专注于快速阅读与批注的文档阅读器")),
-                source.clone(),
-            ),
-            // 分隔线
-            Block::new(BlockKind::divider(), source.clone()),
-            // 版本信息
-            Block::new(BlockKind::h2(Inline::text("版本")), source.clone()),
-            Block::new(BlockKind::paragraph(Inline::text("v0.1.0")), source.clone()),
-            // 设计理念
-            Block::new(BlockKind::h2(Inline::text("简介")), source.clone()),
-            Block::new(
-                BlockKind::paragraph(Inline::text("Pajo 的核心设计理念是：")),
-                source.clone(),
-            ),
-            Block::new(
-                BlockKind::list_item(vec![
-                    Block::new(
-                        BlockKind::paragraph(Inline::text(
-                            "极简专注：去除一切干扰，提供纯粹的阅读体验",
-                        )),
-                        source.clone(),
-                    ),
-                    Block::new(
-                        BlockKind::paragraph(Inline::text(
-                            "极速响应：无论文件大小，瞬间打开即刻阅读",
-                        )),
-                        source.clone(),
-                    ),
-                    Block::new(
-                        BlockKind::paragraph(Inline::text(
-                            "灵活扩展：几乎所有功能通过插件实现，核心保持极简",
-                        )),
-                        source.clone(),
-                    ),
-                    Block::new(
-                        BlockKind::paragraph(Inline::text(
-                            "批注绑定：批注与原文深度绑定，支持灵活管理",
-                        )),
-                        source.clone(),
-                    ),
-                ]),
-                source.clone(),
-            ),
-            // 分隔线
-            Block::new(BlockKind::divider(), source.clone()),
-            // 渲染能力展示
-            Block::new(BlockKind::h2(Inline::text("渲染能力展示")), source.clone()),
-            // 富文本格式展示
-            Block::new(BlockKind::h3(Inline::text("富文本格式")), source.clone()),
-            Block::new(
-                BlockKind::paragraph(Inline::from_spans(vec![
-                    super::inline::Span::text("支持 "),
-                    super::inline::Span::strong(Inline::text("粗体")),
-                    super::inline::Span::text("、"),
-                    super::inline::Span::emphasis(Inline::text("斜体")),
-                    super::inline::Span::text("、"),
-                    super::inline::Span::code("行内代码"),
-                    super::inline::Span::text(" 等格式。"),
-                ])),
-                source.clone(),
-            ),
-            // 代码块展示
-            Block::new(BlockKind::h3(Inline::text("代码块")), source.clone()),
-            Block::new(
-                BlockKind::code(
-                    Some("rust".to_string()),
-                    r#"fn main() {
-    println!("Hello, Pajo!");
-}"#,
-                ),
-                source.clone(),
-            ),
-            // 多级标题展示
-            Block::new(BlockKind::h3(Inline::text("多级标题")), source.clone()),
-            Block::new(BlockKind::h4(Inline::text("四级标题")), source.clone()),
-            Block::new(
-                BlockKind::paragraph(Inline::text("这是四级标题下的内容。")),
-                source.clone(),
-            ),
-            Block::new(BlockKind::h5(Inline::text("五级标题")), source.clone()),
-            Block::new(
-                BlockKind::paragraph(Inline::text("这是五级标题下的内容。")),
-                source.clone(),
-            ),
-            // 分隔线
-            Block::new(BlockKind::divider(), source.clone()),
-            // 技术栈
-            Block::new(BlockKind::h2(Inline::text("技术栈")), source.clone()),
-            Block::new(
-                BlockKind::code(
-                    Some("toml".to_string()),
-                    r#"[dependencies]
-eframe = "0.29"
-egui = "0.29"
-serde = { version = "1.0", features = ["derive"] }"#,
-                ),
-                source.clone(),
-            ),
-        ];
-
-        Self::new(Source::single("welcome.md"), blocks)
+        // TODO: 当具体的块类型实现（如 HeadingBlock, ParagraphBlock 等）完成后，
+        // 需要重写此方法以创建实际的欢迎页面内容。
+        Self::empty(Source::single("welcome.md"))
     }
 }
 
@@ -505,18 +408,66 @@ impl SubDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::block::{BlockKind, SourceInfo};
-    use crate::model::inline::Inline;
+    use crate::core::BlockId;
+    use crate::model::block::{Block, SourceInfo};
+    use std::any::Any;
 
-    fn create_test_block() -> Block {
+    /// 测试用的简单块实现
+    struct TestBlock {
+        id: BlockId,
+        source: SourceInfo,
+    }
+
+    impl TestBlock {
+        fn new(source: SourceInfo) -> Self {
+            Self {
+                id: BlockId::new(),
+                source,
+            }
+        }
+    }
+
+    impl Block for TestBlock {
+        fn id(&self) -> BlockId {
+            self.id.clone()
+        }
+
+        fn source(&self) -> &SourceInfo {
+            &self.source
+        }
+
+        fn block_type_id(&self) -> &'static str {
+            "test.block"
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn clone_box(&self) -> Box<dyn Block> {
+            Box::new(TestBlock {
+                id: self.id.clone(),
+                source: self.source.clone(),
+            })
+        }
+
+        fn fmt_debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TestBlock")
+                .field("id", &self.id)
+                .field("source", &self.source)
+                .finish()
+        }
+    }
+
+    fn create_test_block() -> Box<dyn Block> {
         let source = SourceInfo::core("test.md", 1..5);
-        Block::new(BlockKind::paragraph(Inline::text("Test")), source)
+        Box::new(TestBlock::new(source))
     }
 
     #[test]
     fn test_document_new() {
         let source = Source::single("test.md");
-        let blocks = vec![create_test_block()];
+        let blocks: Vec<Box<dyn Block>> = vec![create_test_block()];
         let doc = Document::new(source.clone(), blocks);
 
         assert!(!doc.id.as_uuid().is_nil());
@@ -547,15 +498,19 @@ mod tests {
 
     #[test]
     fn test_document_title_from_heading() {
+        use crate::model::{HeadingBlock, Inline};
         let source = Source::single("test.md");
         let block_source = SourceInfo::core("test.md", 1..2);
-        let blocks = vec![Block::new(
-            BlockKind::h1(Inline::text("Heading Title")),
-            block_source,
-        )];
+        let heading = HeadingBlock {
+            id: BlockId::new(),
+            source: block_source,
+            level: 1,
+            inlines: vec![Inline::text("Document Title")],
+        };
+        let blocks: Vec<Box<dyn Block>> = vec![Box::new(heading)];
         let doc = Document::new(source, blocks);
 
-        assert_eq!(doc.title(), Some("Heading Title".to_string()));
+        assert_eq!(doc.title(), Some("Document Title".to_string()));
     }
 
     #[test]
@@ -570,12 +525,34 @@ mod tests {
     #[test]
     fn test_document_get_block() {
         let source = Source::single("test.md");
-        let blocks = vec![create_test_block(), create_test_block()];
+        let blocks: Vec<Box<dyn Block>> = vec![create_test_block(), create_test_block()];
         let doc = Document::new(source, blocks);
 
         assert!(doc.get_block(0).is_some());
         assert!(doc.get_block(1).is_some());
         assert!(doc.get_block(2).is_none());
+    }
+
+    #[test]
+    fn test_document_iter_blocks() {
+        let source = Source::single("test.md");
+        let blocks: Vec<Box<dyn Block>> = vec![create_test_block(), create_test_block()];
+        let doc = Document::new(source, blocks);
+
+        let count = doc.iter_blocks().count();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn test_document_find_block() {
+        let source = Source::single("test.md");
+        let block = create_test_block();
+        let block_id = block.id();
+        let blocks: Vec<Box<dyn Block>> = vec![block];
+        let doc = Document::new(source, blocks);
+
+        assert!(doc.find_block(&block_id).is_some());
+        assert!(doc.find_block(&BlockId::new()).is_none());
     }
 
     #[test]
@@ -643,6 +620,15 @@ mod tests {
     fn test_document_default() {
         let doc = Document::default();
 
+        assert!(doc.is_empty());
+        assert!(doc.is_single_source());
+    }
+
+    #[test]
+    fn test_document_welcome() {
+        let doc = Document::welcome();
+
+        // welcome() 现在返回空文档
         assert!(doc.is_empty());
         assert!(doc.is_single_source());
     }

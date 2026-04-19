@@ -2,7 +2,7 @@
 //!
 //! 本模块实现图片块（Image）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind, ImageSource};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -69,31 +69,6 @@ impl ImageRenderer {
                 });
             });
     }
-
-    /// 渲染图片来源信息
-    ///
-    /// # 参数
-    /// - `source`: 图片来源
-    /// - `ui`: egui UI 上下文
-    /// - `theme`: 当前主题
-    fn render_source_info(
-        &self,
-        source: &ImageSource,
-        ui: &mut egui::Ui,
-        theme: &crate::theme::Theme,
-    ) {
-        let info = match source {
-            ImageSource::Path(path) => format!("本地文件: {}", path.display()),
-            ImageSource::Url(url) => format!("网络链接: {}", url),
-            ImageSource::Data(_) => "内嵌数据".to_string(),
-        };
-
-        ui.label(
-            egui::RichText::new(info)
-                .small()
-                .color(theme.colors.text_secondary),
-        );
-    }
 }
 
 impl Default for ImageRenderer {
@@ -103,66 +78,82 @@ impl Default for ImageRenderer {
 }
 
 impl ImageRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Image { source, alt } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-
-            let available_width = ctx.egui_ui().available_width() * Self::MAX_WIDTH_RATIO;
-
-            egui::Frame::none()
-                .rounding(Self::ROUNDING)
-                .show(ctx.egui_ui(), |ui| {
-                    ui.set_max_width(available_width);
-
-                    self.render_placeholder(alt, ui, &theme);
-
-                    self.render_source_info(source, ui, &theme);
-                });
-
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染图片块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 ImageBlock 类型实现后，通过 as_any() downcast 获取 source 和 alt
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "image" {
+            return RenderResult::UseDefault;
         }
+
+        // TODO: 当 ImageBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let image_block = block.as_any().downcast_ref::<ImageBlock>().unwrap();
+        // let source = image_block.source();
+        // let alt = image_block.alt();
+
+        let theme = ctx.concrete_theme().clone();
+        let available_width = ctx.egui_ui().available_width() * Self::MAX_WIDTH_RATIO;
+
+        egui::Frame::none()
+            .rounding(Self::ROUNDING)
+            .show(ctx.egui_ui(), |ui| {
+                ui.set_max_width(available_width);
+
+                // 临时显示占位符
+                self.render_placeholder("Image", ui, &theme);
+
+                ui.label(
+                    egui::RichText::new("[Image source]")
+                        .small()
+                        .color(theme.colors.text_secondary),
+                );
+            });
+
+        ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Image { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "image"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_image_renderer_new() {
         let renderer = ImageRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::image(ImageSource::from_path("test.png"), "test image"),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("image"));
     }
 
     #[test]
     fn test_image_renderer_supports() {
         let renderer = ImageRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持图片块
-        let image_block = Block::new(
-            BlockKind::image(ImageSource::from_path("test.png"), "test"),
-            source.clone(),
-        );
-        assert!(renderer.supports(&image_block));
+        assert!(renderer.supports("image"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("heading"));
     }
 }

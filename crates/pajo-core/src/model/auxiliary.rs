@@ -3,12 +3,15 @@
 //! 本模块定义了数据模型中使用的辅助类型：
 //! - [`ImageSource`]: 图片来源
 //! - [`LinkTarget`]: 链接目标
-//! - [`Attachment`]: 附件
-//! - [`AttachmentKind`]: 附件类型
+//! - [`ListItemMarker`]: 列表项标记
+//! - [`ColumnAlignment`]: 表格列对齐方式
+//! - [`TableCell`]: 表格单元格
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use super::Inline;
 
 /// 图片来源
 ///
@@ -173,168 +176,256 @@ impl LinkTarget {
     }
 }
 
-/// 附件
-///
-/// 表示文档中的附件，可以是文件、URL 或内嵌数据。
-///
-/// # 字段说明
-/// - `id`: 附件唯一标识符
-/// - `name`: 显示名称
-/// - `kind`: 附件类型
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attachment {
-    /// 附件标识
-    pub id: String,
-    /// 显示名称
-    pub name: String,
-    /// 附件类型
-    pub kind: AttachmentKind,
+impl std::fmt::Display for LinkTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Internal(block_id) => write!(f, "#{}", block_id),
+            Self::External(url) => write!(f, "{}", url),
+            Self::File(path) => write!(f, "{}", path.display()),
+        }
+    }
 }
 
-impl Attachment {
-    /// 创建新附件
+/// 列表项标记
+///
+/// 表示列表项的标记类型，区分无序列表和有序列表。
+///
+/// # 变体说明
+/// - `Bullet`: 无序列表标记（如 `*`, `-`, `+`）
+/// - `Number`: 有序列表序号
+///
+/// # 示例
+/// ```
+/// use pajo_core::model::ListItemMarker;
+///
+/// // 无序列表标记
+/// let bullet = ListItemMarker::Bullet('*');
+/// assert!(bullet.is_bullet());
+/// assert!(!bullet.is_numbered());
+///
+/// // 有序列表标记
+/// let number = ListItemMarker::Number(1);
+/// assert!(!number.is_bullet());
+/// assert!(number.is_numbered());
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ListItemMarker {
+    /// 无序列表标记（如 `*`, `-`, `+`）
+    Bullet(char),
+    /// 有序列表序号
+    Number(usize),
+}
+
+impl ListItemMarker {
+    /// 创建无序列表标记
     ///
     /// # 参数
-    /// - `id`: 附件标识
-    /// - `name`: 显示名称
-    /// - `kind`: 附件类型
+    /// - `ch`: 标记字符（通常是 `*`, `-`, `+`）
     ///
     /// # 示例
     /// ```
-    /// use pajo_core::model::{Attachment, AttachmentKind};
-    /// use std::path::PathBuf;
+    /// use pajo_core::model::ListItemMarker;
     ///
-    /// let attachment = Attachment::new(
-    ///     "file-001",
-    ///     "document.pdf",
-    ///     AttachmentKind::file("document.pdf")
-    /// );
+    /// let marker = ListItemMarker::bullet('*');
+    /// assert!(marker.is_bullet());
     /// ```
-    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: AttachmentKind) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            kind,
+    pub fn bullet(ch: char) -> Self {
+        Self::Bullet(ch)
+    }
+
+    /// 创建有序列表标记
+    ///
+    /// # 参数
+    /// - `num`: 序号
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::ListItemMarker;
+    ///
+    /// let marker = ListItemMarker::number(1);
+    /// assert!(marker.is_numbered());
+    /// ```
+    pub fn number(num: usize) -> Self {
+        Self::Number(num)
+    }
+
+    /// 检查是否为无序列表标记
+    pub fn is_bullet(&self) -> bool {
+        matches!(self, Self::Bullet(_))
+    }
+
+    /// 检查是否为有序列表标记
+    pub fn is_numbered(&self) -> bool {
+        matches!(self, Self::Number(_))
+    }
+
+    /// 获取标记字符（仅对无序列表有效）
+    ///
+    /// # 返回
+    /// - 对于无序列表，返回 `Some(char)`
+    /// - 对于有序列表，返回 `None`
+    pub fn as_bullet(&self) -> Option<char> {
+        match self {
+            Self::Bullet(ch) => Some(*ch),
+            _ => None,
         }
     }
 
-    /// 创建文件附件
+    /// 获取序号（仅对有序列表有效）
     ///
-    /// # 参数
-    /// - `id`: 附件标识
-    /// - `path`: 文件路径
-    pub fn from_file(id: impl Into<String>, path: impl Into<PathBuf>) -> Self {
-        let path = path.into();
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-        Self {
-            id: id.into(),
-            name,
-            kind: AttachmentKind::file(path),
-        }
-    }
-
-    /// 创建 URL 附件
-    ///
-    /// # 参数
-    /// - `id`: 附件标识
-    /// - `url`: URL 地址
-    /// - `name`: 显示名称
-    pub fn from_url(
-        id: impl Into<String>,
-        url: impl Into<String>,
-        name: impl Into<String>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            kind: AttachmentKind::url(url),
-        }
-    }
-
-    /// 创建内嵌数据附件
-    ///
-    /// # 参数
-    /// - `id`: 附件标识
-    /// - `name`: 显示名称
-    /// - `data`: 内嵌数据
-    pub fn from_embedded(id: impl Into<String>, name: impl Into<String>, data: Vec<u8>) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            kind: AttachmentKind::embedded(data),
+    /// # 返回
+    /// - 对于有序列表，返回 `Some(usize)`
+    /// - 对于无序列表，返回 `None`
+    pub fn as_number(&self) -> Option<usize> {
+        match self {
+            Self::Number(n) => Some(*n),
+            _ => None,
         }
     }
 }
 
-/// 附件类型
+/// 表格列对齐方式
 ///
-/// 表示附件的具体类型和存储位置。
+/// 表示表格列的对齐方式。
 ///
 /// # 变体说明
-/// - `File`: 本地文件
-/// - `Url`: 网络链接
-/// - `Embedded`: 内嵌数据
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AttachmentKind {
-    /// 文件
-    File {
-        /// 文件路径
-        path: PathBuf,
-    },
-    /// URL
-    Url {
-        /// URL 地址
-        url: String,
-    },
-    /// 内嵌数据
-    Embedded {
-        /// 数据内容
-        data: Vec<u8>,
-    },
+/// - `Left`: 左对齐
+/// - `Center`: 居中对齐
+/// - `Right`: 右对齐
+/// - `None`: 无对齐（使用默认）
+///
+/// # 示例
+/// ```
+/// use pajo_core::model::ColumnAlignment;
+///
+/// let left = ColumnAlignment::Left;
+/// assert!(left.is_left());
+///
+/// let default = ColumnAlignment::default();
+/// assert_eq!(default, ColumnAlignment::None);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColumnAlignment {
+    /// 左对齐
+    Left,
+    /// 居中对齐
+    Center,
+    /// 右对齐
+    Right,
+    /// 无对齐（使用默认）
+    #[default]
+    None,
 }
 
-impl AttachmentKind {
-    /// 创建文件类型
+impl ColumnAlignment {
+    /// 检查是否为左对齐
+    pub fn is_left(&self) -> bool {
+        matches!(self, Self::Left)
+    }
+
+    /// 检查是否为居中对齐
+    pub fn is_center(&self) -> bool {
+        matches!(self, Self::Center)
+    }
+
+    /// 检查是否为右对齐
+    pub fn is_right(&self) -> bool {
+        matches!(self, Self::Right)
+    }
+
+    /// 检查是否未指定对齐方式
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+/// 表格单元格
+///
+/// 表示表格中的一个单元格，包含行内富文本内容。
+///
+/// # 字段说明
+/// - `inlines`: 单元格内容（行内富文本集合）
+///
+/// # 示例
+/// ```
+/// use pajo_core::model::{TableCell, Inline};
+///
+/// // 创建空单元格
+/// let empty_cell = TableCell::new();
+/// assert!(empty_cell.is_empty());
+///
+/// // 创建包含内容的单元格
+/// let cell = TableCell::from_text("Hello");
+/// assert!(!cell.is_empty());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableCell {
+    /// 单元格内容（行内富文本）
+    pub inlines: Vec<Inline>,
+}
+
+impl TableCell {
+    /// 创建新的空单元格
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::TableCell;
+    ///
+    /// let cell = TableCell::new();
+    /// assert!(cell.is_empty());
+    /// ```
+    pub fn new() -> Self {
+        Self {
+            inlines: Vec::new(),
+        }
+    }
+
+    /// 从行内元素集合创建单元格
     ///
     /// # 参数
-    /// - `path`: 文件路径
-    pub fn file(path: impl Into<PathBuf>) -> Self {
-        Self::File { path: path.into() }
+    /// - `inlines`: 行内元素集合
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::{TableCell, Inline};
+    ///
+    /// let cell = TableCell::from_inlines(vec![Inline::text("Hello")]);
+    /// ```
+    pub fn from_inlines(inlines: Vec<Inline>) -> Self {
+        Self { inlines }
     }
 
-    /// 创建 URL 类型
+    /// 从纯文本创建单元格
     ///
     /// # 参数
-    /// - `url`: URL 地址
-    pub fn url(url: impl Into<String>) -> Self {
-        Self::Url { url: url.into() }
-    }
-
-    /// 创建内嵌数据类型
+    /// - `text`: 文本内容
     ///
-    /// # 参数
-    /// - `data`: 数据内容
-    pub fn embedded(data: Vec<u8>) -> Self {
-        Self::Embedded { data }
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::TableCell;
+    ///
+    /// let cell = TableCell::from_text("Hello, World!");
+    /// ```
+    pub fn from_text(text: impl Into<String>) -> Self {
+        Self {
+            inlines: vec![Inline::text(text)],
+        }
     }
 
-    /// 检查是否为文件类型
-    pub fn is_file(&self) -> bool {
-        matches!(self, Self::File { .. })
+    /// 检查单元格是否为空
+    pub fn is_empty(&self) -> bool {
+        self.inlines.is_empty()
     }
 
-    /// 检查是否为 URL 类型
-    pub fn is_url(&self) -> bool {
-        matches!(self, Self::Url { .. })
-    }
-
-    /// 检查是否为内嵌数据类型
-    pub fn is_embedded(&self) -> bool {
-        matches!(self, Self::Embedded { .. })
+    /// 获取单元格内容的文本表示
+    ///
+    /// # 返回
+    /// 返回单元格中所有文本内容的拼接字符串
+    pub fn to_plain_text(&self) -> String {
+        self.inlines
+            .iter()
+            .filter_map(|inline| inline.as_text())
+            .collect()
     }
 }
 
@@ -391,46 +482,111 @@ mod tests {
         assert!(target.is_file());
     }
 
+    // ========== ListItemMarker 测试 ==========
+
     #[test]
-    fn test_attachment_from_file() {
-        let attachment = Attachment::from_file("file-001", "test.pdf");
-        assert_eq!(attachment.id, "file-001");
-        assert_eq!(attachment.name, "test.pdf");
-        assert!(attachment.kind.is_file());
+    fn test_list_item_marker_bullet() {
+        let marker = ListItemMarker::bullet('*');
+        assert!(marker.is_bullet());
+        assert!(!marker.is_numbered());
+        assert_eq!(marker.as_bullet(), Some('*'));
+        assert_eq!(marker.as_number(), None);
     }
 
     #[test]
-    fn test_attachment_from_url() {
-        let attachment =
-            Attachment::from_url("url-001", "https://example.com/doc.pdf", "document.pdf");
-        assert_eq!(attachment.id, "url-001");
-        assert_eq!(attachment.name, "document.pdf");
-        assert!(attachment.kind.is_url());
+    fn test_list_item_marker_number() {
+        let marker = ListItemMarker::number(42);
+        assert!(!marker.is_bullet());
+        assert!(marker.is_numbered());
+        assert_eq!(marker.as_bullet(), None);
+        assert_eq!(marker.as_number(), Some(42));
     }
 
     #[test]
-    fn test_attachment_from_embedded() {
-        let attachment = Attachment::from_embedded("embed-001", "data.bin", vec![0x00, 0x01]);
-        assert_eq!(attachment.id, "embed-001");
-        assert_eq!(attachment.name, "data.bin");
-        assert!(attachment.kind.is_embedded());
+    fn test_list_item_marker_various_chars() {
+        // 测试不同的无序列表标记字符
+        for ch in ['*', '-', '+'] {
+            let marker = ListItemMarker::Bullet(ch);
+            assert!(marker.is_bullet());
+            assert_eq!(marker.as_bullet(), Some(ch));
+        }
+    }
+
+    // ========== ColumnAlignment 测试 ==========
+
+    #[test]
+    fn test_column_alignment_default() {
+        let alignment = ColumnAlignment::default();
+        assert_eq!(alignment, ColumnAlignment::None);
+        assert!(alignment.is_none());
     }
 
     #[test]
-    fn test_attachment_kind_checks() {
-        let file_kind = AttachmentKind::file("test.txt");
-        assert!(file_kind.is_file());
-        assert!(!file_kind.is_url());
-        assert!(!file_kind.is_embedded());
+    fn test_column_alignment_left() {
+        let alignment = ColumnAlignment::Left;
+        assert!(alignment.is_left());
+        assert!(!alignment.is_center());
+        assert!(!alignment.is_right());
+        assert!(!alignment.is_none());
+    }
 
-        let url_kind = AttachmentKind::url("https://example.com");
-        assert!(!url_kind.is_file());
-        assert!(url_kind.is_url());
-        assert!(!url_kind.is_embedded());
+    #[test]
+    fn test_column_alignment_center() {
+        let alignment = ColumnAlignment::Center;
+        assert!(!alignment.is_left());
+        assert!(alignment.is_center());
+        assert!(!alignment.is_right());
+        assert!(!alignment.is_none());
+    }
 
-        let embedded_kind = AttachmentKind::embedded(vec![0x00]);
-        assert!(!embedded_kind.is_file());
-        assert!(!embedded_kind.is_url());
-        assert!(embedded_kind.is_embedded());
+    #[test]
+    fn test_column_alignment_right() {
+        let alignment = ColumnAlignment::Right;
+        assert!(!alignment.is_left());
+        assert!(!alignment.is_center());
+        assert!(alignment.is_right());
+        assert!(!alignment.is_none());
+    }
+
+    // ========== TableCell 测试 ==========
+
+    #[test]
+    fn test_table_cell_new() {
+        let cell = TableCell::new();
+        assert!(cell.is_empty());
+        assert_eq!(cell.inlines.len(), 0);
+    }
+
+    #[test]
+    fn test_table_cell_default() {
+        let cell = TableCell::default();
+        assert!(cell.is_empty());
+    }
+
+    #[test]
+    fn test_table_cell_from_text() {
+        let cell = TableCell::from_text("Hello, World!");
+        assert!(!cell.is_empty());
+        assert_eq!(cell.inlines.len(), 1);
+        assert_eq!(cell.to_plain_text(), "Hello, World!");
+    }
+
+    #[test]
+    fn test_table_cell_from_inlines() {
+        let inlines = vec![
+            super::Inline::text("Hello"),
+            super::Inline::text(" "),
+            super::Inline::text("World"),
+        ];
+        let cell = TableCell::from_inlines(inlines);
+        assert!(!cell.is_empty());
+        assert_eq!(cell.inlines.len(), 3);
+        assert_eq!(cell.to_plain_text(), "Hello World");
+    }
+
+    #[test]
+    fn test_table_cell_to_plain_text_empty() {
+        let cell = TableCell::new();
+        assert_eq!(cell.to_plain_text(), "");
     }
 }

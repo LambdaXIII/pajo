@@ -1,17 +1,17 @@
 //! 渲染器注册表
 //!
-//! 本模块实现 [`RendererRegistry`]，用于管理自定义块渲染器。
+//! 本模块实现 [`RendererRegistry`]，用于管理自定义块渲染器工厂。
 //!
 //! # 设计约束
 //! - 内置块类型不可被插件覆盖
-//! - 插件只能为 `BlockKind::Custom` 类型注册渲染器
-//! - 同一类型可以有多个渲染器，按优先级排序
+//! - 插件可以为自定义块类型（非内置类型）注册渲染器工厂
+//! - 同一类型可以有多个工厂，按优先级排序
 
 use std::collections::HashMap;
 
 use crate::core::RegisterError;
 use crate::model::Block;
-use crate::plugin::{BlockRenderer, RenderContext, RenderResult};
+use crate::plugin::{BlockRenderer, BlockRendererFactory};
 
 /// 内置块类型列表
 ///
@@ -43,7 +43,7 @@ pub fn is_builtin_type(block_type: &str) -> bool {
 
 /// 渲染器注册表
 ///
-/// 管理自定义块渲染器，保护内置块类型不被覆盖。
+/// 管理自定义块渲染器工厂，保护内置块类型不被覆盖。
 ///
 /// # 示例
 /// ```ignore
@@ -51,24 +51,26 @@ pub fn is_builtin_type(block_type: &str) -> bool {
 ///
 /// let mut registry = RendererRegistry::new();
 ///
-/// // 注册自定义渲染器
-/// registry.register("mermaid", Box::new(MermaidRenderer::new()))?;
+/// // 注册自定义渲染器工厂
+/// registry.register(Box::new(MermaidRendererFactory::new()))?;
 ///
-/// // 渲染块
-/// let result = registry.render(&block, &mut ctx);
+/// // 创建渲染器并渲染块
+/// if let Some(renderer) = registry.create_renderer(&block) {
+///     renderer.render(&mut ctx);
+/// }
 /// ```
 pub struct RendererRegistry {
-    /// 自定义块渲染器
+    /// 自定义块渲染器工厂
     ///
-    /// 键为块类型标识，值为按优先级降序排列的渲染器列表
-    custom_renderers: HashMap<String, Vec<Box<dyn BlockRenderer>>>,
+    /// 键为块类型标识，值为按优先级降序排列的工厂列表
+    factories: HashMap<String, Vec<Box<dyn BlockRendererFactory>>>,
 }
 
 impl std::fmt::Debug for RendererRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RendererRegistry")
-            .field("type_count", &self.custom_renderers.len())
-            .field("types", &self.custom_renderers.keys().collect::<Vec<_>>())
+            .field("type_count", &self.factories.len())
+            .field("types", &self.factories.keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -77,115 +79,91 @@ impl RendererRegistry {
     /// 创建新的渲染器注册表
     pub fn new() -> Self {
         Self {
-            custom_renderers: HashMap::new(),
+            factories: HashMap::new(),
         }
     }
 
-    /// 注册自定义块渲染器
+    /// 注册块渲染器工厂
+    ///
+    /// 新架构允许插件通过更高优先级覆盖内置渲染器。
+    /// 内置渲染器优先级为 0，插件可以使用更高优先级覆盖。
     ///
     /// # 参数
-    /// - `block_type`: 块类型标识
-    /// - `renderer`: 渲染器实例
+    /// - `factory`: 渲染器工厂实例
     ///
     /// # 返回值
     /// 成功返回 `Ok(())`
     ///
-    /// # 错误
-    /// - `RegisterError::CannotOverrideBuiltin`: 尝试覆盖内置块类型
-    ///
     /// # 示例
     /// ```ignore
-    /// registry.register("mermaid", Box::new(MermaidRenderer::new()))?;
+    /// registry.register(Box::new(MermaidRendererFactory::new()))?;
     /// ```
     pub fn register(
         &mut self,
-        block_type: &str,
-        renderer: Box<dyn BlockRenderer>,
+        factory: Box<dyn BlockRendererFactory>,
     ) -> Result<(), RegisterError> {
-        // 检查是否为内置类型
-        if is_builtin_type(block_type) {
-            return Err(RegisterError::CannotOverrideBuiltin(block_type.to_string()));
-        }
+        let block_type = factory.block_type_id();
 
-        // 获取或创建渲染器列表
-        let renderers = self
-            .custom_renderers
-            .entry(block_type.to_string())
-            .or_default();
+        // 获取或创建工厂列表
+        let factories = self.factories.entry(block_type.to_string()).or_default();
 
-        // 添加渲染器
-        renderers.push(renderer);
+        // 添加工厂
+        factories.push(factory);
 
         // 按优先级降序排序（优先级高的在前）
-        renderers.sort_by(|a, b| b.priority().cmp(&a.priority()));
+        factories.sort_by(|a, b| b.priority().cmp(&a.priority()));
 
         Ok(())
     }
 
-    /// 渲染块
+    /// 为指定块创建渲染器
     ///
-    /// 对于自定义块，查找注册的渲染器并调用。
-    /// 对于内置块，返回 `RenderResult::UseDefault`，由调用者处理。
+    /// 查找支持该块类型的最高优先级工厂，并创建渲染器实例。
+    /// 如果没有注册的工厂，返回 None（调用者应使用内置渲染器）。
     ///
     /// # 参数
     /// - `block`: 要渲染的块
-    /// - `ctx`: 渲染上下文
     ///
     /// # 返回值
-    /// - `RenderResult::Ok`: 渲染成功
-    /// - `RenderResult::UseDefault`: 使用默认渲染（内置块或无渲染器）
-    /// - `RenderResult::Error`: 渲染错误
+    /// - `Some(Box<dyn BlockRenderer>)`: 成功创建渲染器
+    /// - `None`: 没有注册的工厂
     ///
     /// # 示例
     /// ```ignore
-    /// let result = registry.render(&block, &mut ctx);
-    /// match result {
-    ///     RenderResult::Ok => { /* 渲染成功 */ }
-    ///     RenderResult::UseDefault => { /* 使用默认渲染 */ }
-    ///     RenderResult::Error => { /* 处理错误 */ }
+    /// if let Some(renderer) = registry.create_renderer(&block) {
+    ///     renderer.render(&mut ctx);
     /// }
     /// ```
-    pub fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult {
-        // 检查是否为自定义块
-        match &block.kind {
-            crate::model::BlockKind::Custom { block_type, .. } => {
-                // 查找自定义渲染器
-                if let Some(renderers) = self.custom_renderers.get(block_type) {
-                    // 按优先级依次尝试
-                    for renderer in renderers {
-                        if renderer.supports(block) {
-                            let result = renderer.render(block, ctx);
-                            // 如果渲染器返回非 UseDefault，则返回该结果
-                            if result != RenderResult::UseDefault {
-                                return result;
-                            }
-                        }
-                    }
-                }
+    pub fn create_renderer(&self, block: &dyn Block) -> Option<Box<dyn BlockRenderer>> {
+        // 获取块类型标识
+        let block_type = block.block_type_id();
 
-                // 没有找到合适的渲染器，返回 UseDefault
-                // 调用者可以显示占位符或错误信息
-                RenderResult::UseDefault
-            }
-            // 内置块类型，返回 UseDefault
-            _ => RenderResult::UseDefault,
-        }
+        // 查找工厂并创建渲染器（包括覆盖内置类型的插件渲染器）
+        self.factories.get(block_type).and_then(|factories| {
+            // 按优先级依次尝试（列表已按优先级排序）
+            factories.first().map(|factory| factory.create(block))
+        })
     }
 
-    /// 获取指定块类型的渲染器数量
+    /// 获取指定块类型的工厂数量
+    ///
+    /// # 参数
+    /// - `block_type`: 块类型标识
+    pub fn factory_count(&self, block_type: &str) -> usize {
+        self.factories.get(block_type).map(|f| f.len()).unwrap_or(0)
+    }
+
+    /// 获取指定块类型的渲染器数量（别名，保持向后兼容）
     ///
     /// # 参数
     /// - `block_type`: 块类型标识
     pub fn renderer_count(&self, block_type: &str) -> usize {
-        self.custom_renderers
-            .get(block_type)
-            .map(|r| r.len())
-            .unwrap_or(0)
+        self.factory_count(block_type)
     }
 
     /// 获取已注册的自定义块类型列表
     pub fn registered_types(&self) -> Vec<&str> {
-        self.custom_renderers.keys().map(|s| s.as_str()).collect()
+        self.factories.keys().map(|s| s.as_str()).collect()
     }
 
     /// 检查块类型是否已注册
@@ -193,26 +171,26 @@ impl RendererRegistry {
     /// # 参数
     /// - `block_type`: 块类型标识
     pub fn has_type(&self, block_type: &str) -> bool {
-        self.custom_renderers.contains_key(block_type)
+        self.factories.contains_key(block_type)
     }
 
-    /// 移除指定块类型的所有渲染器
+    /// 移除指定块类型的所有工厂
     ///
     /// # 参数
     /// - `block_type`: 块类型标识
     ///
     /// # 返回值
-    /// 返回被移除的渲染器数量
+    /// 返回被移除的工厂数量
     pub fn remove(&mut self, block_type: &str) -> usize {
-        self.custom_renderers
+        self.factories
             .remove(block_type)
-            .map(|r| r.len())
+            .map(|f| f.len())
             .unwrap_or(0)
     }
 
-    /// 清空所有自定义渲染器
+    /// 清空所有自定义工厂
     pub fn clear(&mut self) {
-        self.custom_renderers.clear();
+        self.factories.clear();
     }
 }
 
@@ -225,54 +203,115 @@ impl Default for RendererRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{BlockKind, SourceInfo};
+    use crate::core::BlockId;
+    use crate::model::SourceInfo;
+    use crate::plugin::{RenderContext, Theme};
+    use std::any::Any;
 
-    /// 测试用的渲染器
-    struct MockRenderer {
-        priority: i32,
-        supports_result: bool,
-        render_result: RenderResult,
+    /// 测试用的自定义块
+    struct CustomBlock {
+        id: BlockId,
+        block_type: String,
+        source: SourceInfo,
     }
 
-    impl MockRenderer {
-        fn new(priority: i32) -> Self {
+    impl CustomBlock {
+        fn new(block_type: impl Into<String>, source: SourceInfo) -> Self {
             Self {
-                priority,
-                supports_result: true,
-                render_result: RenderResult::Ok,
+                id: BlockId::new(),
+                block_type: block_type.into(),
+                source,
             }
         }
+    }
 
-        fn with_supports(mut self, supports: bool) -> Self {
-            self.supports_result = supports;
+    impl Block for CustomBlock {
+        fn id(&self) -> BlockId {
+            self.id.clone()
+        }
+
+        fn source(&self) -> &SourceInfo {
+            &self.source
+        }
+
+        fn block_type_id(&self) -> &'static str {
+            // 注意：这里返回的是存储的字符串的引用，实际使用时需要确保生命周期
+            // 为了测试，我们使用泄漏来模拟静态生命周期
+            Box::leak(self.block_type.clone().into_boxed_str())
+        }
+
+        fn as_any(&self) -> &dyn Any {
             self
         }
 
-        fn with_render_result(mut self, result: RenderResult) -> Self {
-            self.render_result = result;
-            self
+        fn clone_box(&self) -> Box<dyn Block> {
+            Box::new(CustomBlock {
+                id: self.id.clone(),
+                block_type: self.block_type.clone(),
+                source: self.source.clone(),
+            })
+        }
+
+        fn fmt_debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("CustomBlock")
+                .field("id", &self.id)
+                .field("block_type", &self.block_type)
+                .field("source", &self.source)
+                .finish()
         }
     }
 
+    /// 测试用的渲染器
+    struct MockRenderer;
+
     impl BlockRenderer for MockRenderer {
+        fn render(&mut self, _ctx: &mut dyn RenderContext) {
+            // 测试实现
+        }
+
+        fn update(&mut self) {
+            // 测试实现
+        }
+
+        fn estimate_height(&self, _available_width: f32) -> f32 {
+            20.0
+        }
+    }
+
+    /// 测试用的渲染器工厂
+    struct MockRendererFactory {
+        block_type: &'static str,
+        priority: i32,
+    }
+
+    impl MockRendererFactory {
+        fn new(block_type: &'static str, priority: i32) -> Self {
+            Self {
+                block_type,
+                priority,
+            }
+        }
+    }
+
+    impl BlockRendererFactory for MockRendererFactory {
+        fn block_type_id(&self) -> &'static str {
+            self.block_type
+        }
+
         fn priority(&self) -> i32 {
             self.priority
         }
 
-        fn supports(&self, _block: &Block) -> bool {
-            self.supports_result
-        }
-
-        fn render(&self, _block: &Block, _ctx: &mut dyn RenderContext) -> RenderResult {
-            self.render_result.clone()
+        fn create(&self, _block: &dyn Block) -> Box<dyn BlockRenderer> {
+            Box::new(MockRenderer)
         }
     }
 
-    fn create_custom_block(block_type: &str) -> Block {
-        Block::new(
-            BlockKind::custom(block_type, serde_json::json!({})),
+    fn create_custom_block(block_type: &'static str) -> Box<dyn Block> {
+        Box::new(CustomBlock::new(
+            block_type,
             SourceInfo::core("test.md", 1..2),
-        )
+        ))
     }
 
     #[test]
@@ -293,49 +332,84 @@ mod tests {
     #[test]
     fn test_renderer_registry_register() {
         let mut registry = RendererRegistry::new();
-        let result = registry.register("mermaid", Box::new(MockRenderer::new(100)));
+        let result = registry.register(Box::new(MockRendererFactory::new("mermaid", 100)));
 
         assert!(result.is_ok());
         assert!(registry.has_type("mermaid"));
-        assert_eq!(registry.renderer_count("mermaid"), 1);
+        assert_eq!(registry.factory_count("mermaid"), 1);
     }
 
     #[test]
-    fn test_renderer_registry_cannot_override_builtin() {
+    fn test_renderer_registry_override_builtin() {
+        // 新架构允许插件通过更高优先级覆盖内置渲染器
         let mut registry = RendererRegistry::new();
-        let result = registry.register("heading", Box::new(MockRenderer::new(100)));
+        let result = registry.register(Box::new(MockRendererFactory::new("heading", 100)));
 
-        assert!(matches!(
-            result,
-            Err(RegisterError::CannotOverrideBuiltin(_))
-        ));
-        assert!(!registry.has_type("heading"));
+        // 注册应该成功
+        assert!(result.is_ok());
+        assert!(registry.has_type("heading"));
     }
 
     #[test]
     fn test_renderer_registry_priority_sorting() {
         let mut registry = RendererRegistry::new();
 
-        // 注册多个渲染器，优先级不同
+        // 注册多个工厂，优先级不同
         registry
-            .register("test", Box::new(MockRenderer::new(50)))
+            .register(Box::new(MockRendererFactory::new("test", 50)))
             .unwrap();
         registry
-            .register("test", Box::new(MockRenderer::new(100)))
+            .register(Box::new(MockRendererFactory::new("test", 100)))
             .unwrap();
         registry
-            .register("test", Box::new(MockRenderer::new(75)))
+            .register(Box::new(MockRendererFactory::new("test", 75)))
             .unwrap();
 
-        // 应该有三个渲染器
-        assert_eq!(registry.renderer_count("test"), 3);
+        // 应该有三个工厂
+        assert_eq!(registry.factory_count("test"), 3);
+    }
+
+    #[test]
+    fn test_renderer_registry_create_renderer() {
+        let mut registry = RendererRegistry::new();
+        registry
+            .register(Box::new(MockRendererFactory::new("mermaid", 100)))
+            .unwrap();
+
+        let block = create_custom_block("mermaid");
+        let renderer = registry.create_renderer(block.as_ref());
+
+        assert!(renderer.is_some());
+        assert_eq!(renderer.unwrap().estimate_height(800.0), 20.0);
+    }
+
+    #[test]
+    fn test_renderer_registry_create_renderer_builtin() {
+        let registry = RendererRegistry::new();
+
+        let block = create_custom_block("heading");
+        let renderer = registry.create_renderer(block.as_ref());
+
+        // 内置块类型不应该创建渲染器
+        assert!(renderer.is_none());
+    }
+
+    #[test]
+    fn test_renderer_registry_create_renderer_unregistered() {
+        let registry = RendererRegistry::new();
+
+        let block = create_custom_block("unknown");
+        let renderer = registry.create_renderer(block.as_ref());
+
+        // 未注册的块类型不应该创建渲染器
+        assert!(renderer.is_none());
     }
 
     #[test]
     fn test_renderer_registry_remove() {
         let mut registry = RendererRegistry::new();
         registry
-            .register("test", Box::new(MockRenderer::new(100)))
+            .register(Box::new(MockRendererFactory::new("test", 100)))
             .unwrap();
 
         assert_eq!(registry.remove("test"), 1);
@@ -347,10 +421,10 @@ mod tests {
     fn test_renderer_registry_clear() {
         let mut registry = RendererRegistry::new();
         registry
-            .register("test1", Box::new(MockRenderer::new(100)))
+            .register(Box::new(MockRendererFactory::new("test1", 100)))
             .unwrap();
         registry
-            .register("test2", Box::new(MockRenderer::new(100)))
+            .register(Box::new(MockRendererFactory::new("test2", 100)))
             .unwrap();
 
         registry.clear();

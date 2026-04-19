@@ -2,7 +2,7 @@
 //!
 //! 本模块实现可折叠容器块（Collapsible）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -48,94 +48,80 @@ impl Default for CollapsibleRenderer {
 }
 
 impl CollapsibleRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Collapsible { title, content, open } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-
-            egui::CollapsingHeader::new(
-                egui::RichText::new(title.as_plain_text())
-                    .color(theme.colors.text_primary),
-            )
-            .default_open(*open)
-            .show(ctx.egui_ui(), |ui| {
-                for nested_block in content {
-                    match &nested_block.kind {
-                        BlockKind::Paragraph { content } => {
-                            ui.label(content.as_plain_text());
-                        }
-                        BlockKind::Code { language, source } => {
-                            if let Some(lang) = language {
-                                ui.label(
-                                    egui::RichText::new(lang)
-                                        .small()
-                                        .weak()
-                                        .color(theme.colors.text_secondary),
-                                );
-                                ui.add_space(4.0);
-                            }
-                            ui.add(egui::Label::new(
-                                egui::RichText::new(source)
-                                    .monospace()
-                                    .color(theme.colors.code_text),
-                            ));
-                        }
-                        _ => {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "[嵌套块: {:?}]",
-                                    nested_block.kind
-                                ))
-                                .color(theme.colors.text_secondary),
-                            );
-                        }
-                    }
-                }
-            });
-
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染可折叠容器块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 CollapsibleBlock 类型实现后，通过 as_any() downcast 获取 title, content, open
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "collapsible" {
+            return RenderResult::UseDefault;
         }
+
+        // TODO: 当 CollapsibleBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let collapsible_block = block.as_any().downcast_ref::<CollapsibleBlock>().unwrap();
+        // let title = collapsible_block.title();
+        // let content = collapsible_block.content();
+        // let open = collapsible_block.open();
+
+        let theme = ctx.concrete_theme().clone();
+
+        // 临时实现：显示占位符折叠头
+        egui::CollapsingHeader::new(
+            egui::RichText::new("[Collapsible Title]")
+                .color(theme.colors.text_primary),
+        )
+        .default_open(false)
+        .show(ctx.egui_ui(), |ui| {
+            ui.label(
+                egui::RichText::new("[Collapsible content]")
+                    .color(theme.colors.text_secondary),
+            );
+        });
+
+        ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Collapsible { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "collapsible"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_collapsible_renderer_new() {
         let renderer = CollapsibleRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::collapsible(Inline::text("Title"), vec![], false),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("collapsible"));
     }
 
     #[test]
     fn test_collapsible_renderer_supports() {
         let renderer = CollapsibleRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持可折叠容器块
-        let collapsible_block = Block::new(
-            BlockKind::collapsible(Inline::text("Title"), vec![], false),
-            source.clone(),
-        );
-        assert!(renderer.supports(&collapsible_block));
+        assert!(renderer.supports("collapsible"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("heading"));
     }
 }

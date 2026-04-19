@@ -4,8 +4,9 @@
 
 use egui::Ui;
 
-use pajo_core::{BlockId, Document};
-use pajo_core::plugin::{Rect, RenderContext as RenderContextTrait, Theme as ThemeTrait};
+use pajo_core::core::BlockId;
+use pajo_core::model::Document;
+use pajo_core::plugin::{Rect, RenderContext as RenderContextTrait, Style, Theme as ThemeTrait};
 
 use crate::theme::Theme;
 
@@ -53,6 +54,8 @@ pub struct RenderContext<'a> {
     pub document: &'a Document,
     /// 当前块 ID
     pub current_block_id: BlockId,
+    /// 样式栈
+    style_stack: Vec<Style>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -74,6 +77,7 @@ impl<'a> RenderContext<'a> {
             theme,
             document,
             current_block_id,
+            style_stack: Vec::new(),
         }
     }
 }
@@ -85,14 +89,6 @@ impl<'a> RenderContext<'a> {
 impl RenderContextTrait for RenderContext<'_> {
     fn theme(&self) -> &dyn ThemeTrait {
         self.theme
-    }
-
-    fn document(&self) -> &Document {
-        self.document
-    }
-
-    fn current_block_id(&self) -> &BlockId {
-        &self.current_block_id
     }
 
     fn add_space(&mut self, amount: f32) {
@@ -115,6 +111,18 @@ impl RenderContextTrait for RenderContext<'_> {
             rect.max.x,
             rect.max.y,
         )
+    }
+
+    fn push_style(&mut self, style: Style) {
+        self.style_stack.push(style);
+    }
+
+    fn pop_style(&mut self) {
+        self.style_stack.pop();
+    }
+
+    fn current_style(&self) -> Vec<Style> {
+        self.style_stack.clone()
     }
 }
 

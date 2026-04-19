@@ -15,7 +15,7 @@ use crate::model::Block;
 
 use super::api::{ParserRegistry, RendererRegistry};
 use super::resource_handler::ResourceHandlerRegistry;
-use super::{ParseContext, Parser, Plugin, PluginApi};
+use super::{Parser, Plugin, PluginApi};
 
 /// 插件系统
 ///
@@ -232,8 +232,8 @@ impl PluginSystem {
     /// 解析文件
     ///
     /// # 参数
-    /// - `path`: 文件路径
-    /// - `ctx`: 解析上下文
+    /// - `source`: 文件内容字符串
+    /// - `path`: 文件路径（用于错误报告和扩展名识别）
     ///
     /// # 返回值
     /// 返回解析后的 Block 序列。
@@ -242,9 +242,9 @@ impl PluginSystem {
     /// 如果解析失败，返回 ParseError。
     pub fn parse(
         &self,
+        source: &str,
         path: &std::path::Path,
-        ctx: &mut ParseContext,
-    ) -> Result<Vec<Block>, ParseError> {
+    ) -> Result<Vec<Box<dyn Block>>, ParseError> {
         let extension = path
             .extension()
             .and_then(|e| e.to_str())
@@ -254,7 +254,7 @@ impl PluginSystem {
             .find_parser(extension)
             .ok_or_else(|| ParseError::NoParser(extension.to_string()))?;
 
-        parser.parse(path, ctx)
+        parser.parse(source, path)
     }
 
     /// 获取事件分发器

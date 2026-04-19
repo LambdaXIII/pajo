@@ -2,7 +2,7 @@
 //!
 //! 本模块实现列表项（ListItem）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -44,100 +44,90 @@ impl Default for ListRenderer {
 }
 
 impl ListRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::ListItem { content, checked } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-
-            egui::Frame::none()
-                .inner_margin(egui::vec2(0.0, 2.0))
-                .show(ctx.egui_ui(), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(theme.spacing.list_indent);
-
-                        match checked {
-                            Some(is_checked) => {
-                                let mut check = *is_checked;
-                                ui.checkbox(&mut check, "");
-                            }
-                            None => {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(egui::vec2(Self::BULLET_SIZE * 2.0, Self::BULLET_SIZE * 2.0), egui::Sense::hover());
-                                let center = rect.center();
-                                ui.painter().circle_filled(
-                                    center,
-                                    Self::BULLET_SIZE / 2.0,
-                                    theme.colors.list_bullet,
-                                );
-                            }
-                        }
-
-                        ui.add_space(4.0);
-
-                        for nested_block in content {
-                            match &nested_block.kind {
-                                BlockKind::Paragraph { content } => {
-                                    ui.label(
-                                        egui::RichText::new(content.as_plain_text())
-                                            .color(theme.colors.text_primary),
-                                    );
-                                }
-                                _ => {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "[嵌套块: {:?}]",
-                                            nested_block.kind
-                                        ))
-                                        .color(theme.colors.text_secondary),
-                                    );
-                                }
-                            }
-                        }
-                    });
-                });
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染列表项块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 ListItemBlock 类型实现后，通过 as_any() downcast 获取 content 和 checked
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "list_item" {
+            return RenderResult::UseDefault;
         }
+
+        // TODO: 当 ListItemBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let list_block = block.as_any().downcast_ref::<ListItemBlock>().unwrap();
+        // let content = list_block.content();
+        // let checked = list_block.checked();
+
+        let theme = ctx.concrete_theme().clone();
+
+        egui::Frame::none()
+            .inner_margin(egui::vec2(0.0, 2.0))
+            .show(ctx.egui_ui(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(theme.spacing.list_indent);
+
+                    // TODO: 根据 checked 状态显示复选框或圆点
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(Self::BULLET_SIZE * 2.0, Self::BULLET_SIZE * 2.0), egui::Sense::hover());
+                    let center = rect.center();
+                    ui.painter().circle_filled(
+                        center,
+                        Self::BULLET_SIZE / 2.0,
+                        theme.colors.list_bullet,
+                    );
+
+                    ui.add_space(4.0);
+
+                    // TODO: 渲染嵌套内容
+                    ui.label(
+                        egui::RichText::new("[List item content]")
+                            .color(theme.colors.text_primary),
+                    );
+                });
+            });
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::ListItem { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "list_item"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_list_renderer_new() {
         let renderer = ListRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::list_item(vec![]),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("list_item"));
     }
 
     #[test]
     fn test_list_renderer_supports() {
         let renderer = ListRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
-        // 支持普通列表项
-        let list_block = Block::new(BlockKind::list_item(vec![]), source.clone());
-        assert!(renderer.supports(&list_block));
-
-        // 支持任务列表项
-        let task_block = Block::new(BlockKind::task_item(vec![], true), source.clone());
-        assert!(renderer.supports(&task_block));
+        // 支持列表项
+        assert!(renderer.supports("list_item"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("heading"));
     }
 }

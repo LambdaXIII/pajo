@@ -1,187 +1,217 @@
 //! 行内内容定义
 //!
 //! 行内内容是文档中最小的文本单元，支持富文本格式。
-//! 本模块定义了 [`Inline`]、[`Span`]、[`InlinePosition`] 和 [`TextSelection`] 等核心类型。
+//! 本模块定义了 [`Inline`] 核心类型和 [`TextFormat`] 格式类型。
 //!
 //! # 设计架构
 //! ```text
 //! Inline（行内内容）
-//!   └── Vec<Span>（文本片段集合）
-//!         ├── Text("普通文本")
-//!         ├── Emphasis(Inline)（斜体）
-//!         ├── Strong(Inline)（粗体）
-//!         ├── Code("行内代码")
-//!         ├── Link { text, target }（链接）
-//!         ├── Image { source, alt }（图片）
-//!         └── AttachmentRef { text, attachment }（附件引用）
+//!   ├── Text { content, format }（带格式的文本）
+//!   ├── Strong(Vec<Inline>)（粗体，支持嵌套）
+//!   ├── Emphasis(Vec<Inline>)（斜体，支持嵌套）
+//!   ├── Strikethrough(Vec<Inline>)（删除线，支持嵌套）
+//!   ├── Code("行内代码")
+//!   ├── Link { text, target }（链接）
+//!   ├── Image { source, alt }（图片）
+//!   ├── Emoji("emoji")（表情符号）
+//!   ├── LineBreak（换行）
+//!   └── SoftBreak（软换行）
 //! ```
+//!
+//! # 格式设计
+//! - `TextFormat`: 样式属性（颜色、字体、下划线等）
+//! - `Strong/Emphasis/Strikethrough`: 语义格式（粗体、斜体、删除线），支持嵌套
 //!
 //! # 使用示例
 //! ```
-//! use pajo_core::model::{Inline, Span};
+//! use pajo_core::model::{Inline, TextFormat};
 //!
 //! // 简单文本
 //! let simple = Inline::text("Hello World");
 //!
-//! // 富文本（多个格式混合）
-//! let rich = Inline::from_spans(vec![
-//!     Span::Text("这是".to_string()),
-//!     Span::Strong(Inline::text("粗体")),
-//!     Span::Text("和".to_string()),
-//!     Span::Emphasis(Inline::text("斜体")),
+//! // 带格式的文本
+//! let formatted = Inline::text_with_format("红色文本", TextFormat::default().with_color("#FF0000"));
+//!
+//! // 粗体文本
+//! let bold = Inline::strong(vec![Inline::text("粗体文本")]);
+//!
+//! // 嵌套格式：粗体 + 斜体
+//! let bold_italic = Inline::strong(vec![
+//!     Inline::text("粗体"),
+//!     Inline::emphasis(vec![Inline::text("粗体斜体")]),
 //! ]);
+//!
+//! // 删除线文本
+//! let deleted = Inline::strikethrough(vec![Inline::text("已删除")]);
+//!
+//! // 富文本（多个格式混合）
+//! let rich = vec![
+//!     Inline::text("这是"),
+//!     Inline::strong(vec![Inline::text("粗体")]),
+//!     Inline::text("和"),
+//!     Inline::emphasis(vec![Inline::text("斜体")]),
+//! ];
 //! ```
-
-use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::auxiliary::{Attachment, ImageSource, LinkTarget};
+use super::LinkTarget;
+
+/// 文本格式
+///
+/// 表示文本的样式属性，不包含语义格式（粗体/斜体由 Strong/Emphasis 表示）。
+///
+/// # 设计说明
+/// - 样式属性：颜色、背景色、字体大小等
+/// - 语义格式由 `Strong` 和 `Emphasis` 表示
+/// - 使用 Builder 模式构建
+///
+/// # 示例
+/// ```
+/// use pajo_core::model::TextFormat;
+///
+/// let format = TextFormat::default()
+///     .with_color("#FF0000")
+///     .with_underline(true);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextFormat {
+    /// 文本颜色（CSS 颜色值）
+    pub color: Option<String>,
+    /// 背景色（CSS 颜色值）
+    pub background: Option<String>,
+    /// 字体大小（像素）
+    pub font_size: Option<u16>,
+    /// 字体族
+    pub font_family: Option<String>,
+    /// 下划线
+    #[serde(default)]
+    pub underline: bool,
+    /// 删除线
+    #[serde(default)]
+    pub strikethrough: bool,
+    /// 上标
+    #[serde(default)]
+    pub superscript: bool,
+    /// 下标
+    #[serde(default)]
+    pub subscript: bool,
+}
+
+impl TextFormat {
+    /// 创建新的文本格式
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 设置文本颜色
+    pub fn with_color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// 设置背景色
+    pub fn with_background(mut self, background: impl Into<String>) -> Self {
+        self.background = Some(background.into());
+        self
+    }
+
+    /// 设置字体大小
+    pub fn with_font_size(mut self, size: u16) -> Self {
+        self.font_size = Some(size);
+        self
+    }
+
+    /// 设置字体族
+    pub fn with_font_family(mut self, family: impl Into<String>) -> Self {
+        self.font_family = Some(family.into());
+        self
+    }
+
+    /// 设置下划线
+    pub fn with_underline(mut self, underline: bool) -> Self {
+        self.underline = underline;
+        self
+    }
+
+    /// 设置删除线
+    pub fn with_strikethrough(mut self, strikethrough: bool) -> Self {
+        self.strikethrough = strikethrough;
+        self
+    }
+
+    /// 设置上标
+    pub fn with_superscript(mut self, superscript: bool) -> Self {
+        self.superscript = superscript;
+        self
+    }
+
+    /// 设置下标
+    pub fn with_subscript(mut self, subscript: bool) -> Self {
+        self.subscript = subscript;
+        self
+    }
+
+    /// 检查是否有任何格式
+    pub fn has_any_format(&self) -> bool {
+        self.color.is_some()
+            || self.background.is_some()
+            || self.font_size.is_some()
+            || self.font_family.is_some()
+            || self.underline
+            || self.strikethrough
+            || self.superscript
+            || self.subscript
+    }
+
+    /// 合并两个格式（other 覆盖 self）
+    pub fn merge(&self, other: &TextFormat) -> TextFormat {
+        TextFormat {
+            color: other.color.clone().or_else(|| self.color.clone()),
+            background: other.background.clone().or_else(|| self.background.clone()),
+            font_size: other.font_size.or(self.font_size),
+            font_family: other
+                .font_family
+                .clone()
+                .or_else(|| self.font_family.clone()),
+            underline: other.underline || self.underline,
+            strikethrough: other.strikethrough || self.strikethrough,
+            superscript: other.superscript || self.superscript,
+            subscript: other.subscript || self.subscript,
+        }
+    }
+}
 
 /// 行内内容
 ///
-/// 表示一段可能包含多种格式的文本，由多个 [`Span`] 组成。
+/// 表示一段可能包含多种格式的文本内容，采用 enum 设计直接表达不同类型的行内元素。
 ///
 /// # 设计说明
-/// - 使用 `Vec<Span>` 存储文本片段，支持多种格式混合
+/// - 使用 enum 直接表示不同类型的行内内容
+/// - `Text` 携带 `TextFormat` 表示样式属性
+/// - `Strong`、`Emphasis` 和 `Strikethrough` 包含 `Vec<Inline>` 支持嵌套格式
 /// - 实现 `Clone` 和 `Debug`，便于复制和调试
-/// - 渲染时按顺序显示所有片段，自动换行
+/// - 渲染时按类型应用不同的样式
 ///
 /// # 性能考虑
-/// - `spans` 使用 `Vec` 而非 `Arc<Vec>`，因为行内内容通常较小
+/// - 行内内容通常较小，直接使用 `Vec<Inline>` 而非 `Arc<Vec>`
 /// - 如果需要共享大型行内内容，可以在上层使用 `Arc<Inline>`
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Inline {
-    /// 行内片段序列
-    pub spans: Vec<Span>,
-}
-
-impl Inline {
-    /// 创建空内容
-    ///
-    /// # 返回值
-    /// 返回不包含任何片段的空行内内容
-    ///
-    /// # 示例
-    /// ```
-    /// use pajo_core::model::Inline;
-    ///
-    /// let empty = Inline::empty();
-    /// assert!(empty.is_empty());
-    /// ```
-    pub fn empty() -> Self {
-        Self { spans: vec![] }
-    }
-
-    /// 从纯文本创建
-    ///
-    /// # 参数
-    /// - `s`: 文本内容
-    ///
-    /// # 示例
-    /// ```
-    /// use pajo_core::model::Inline;
-    ///
-    /// let text = Inline::text("Hello World");
-    /// ```
-    pub fn text(s: impl Into<String>) -> Self {
-        Self {
-            spans: vec![Span::Text(s.into())],
-        }
-    }
-
-    /// 从多个片段创建
-    ///
-    /// # 参数
-    /// - `spans`: 文本片段集合
-    ///
-    /// # 示例
-    /// ```
-    /// use pajo_core::model::{Inline, Span};
-    ///
-    /// let content = Inline::from_spans(vec![
-    ///     Span::Text("Hello ".to_string()),
-    ///     Span::Strong(Inline::text("World")),
-    /// ]);
-    /// ```
-    pub fn from_spans(spans: Vec<Span>) -> Self {
-        Self { spans }
-    }
-
-    /// 获取纯文本
-    ///
-    /// 将所有片段的文本拼接成一个字符串，忽略格式。
-    ///
-    /// # 返回值
-    /// 拼接后的纯文本字符串
-    ///
-    /// # 示例
-    /// ```
-    /// use pajo_core::model::{Inline, Span};
-    ///
-    /// let content = Inline::from_spans(vec![
-    ///     Span::Text("Hello ".to_string()),
-    ///     Span::Strong(Inline::text("World")),
-    /// ]);
-    /// assert_eq!(content.as_plain_text(), "Hello World");
-    /// ```
-    pub fn as_plain_text(&self) -> String {
-        self.spans.iter().map(|s| s.as_str()).collect()
-    }
-
-    /// 检查是否为空
-    ///
-    /// # 返回值
-    /// 如果不包含任何片段，返回 `true`
-    pub fn is_empty(&self) -> bool {
-        self.spans.is_empty()
-    }
-
-    /// 获取片段数量
-    ///
-    /// # 返回值
-    /// 片段的数量
-    pub fn span_count(&self) -> usize {
-        self.spans.len()
-    }
-
-    /// 添加片段
-    ///
-    /// # 参数
-    /// - `span`: 要添加的片段
-    pub fn push(&mut self, span: Span) {
-        self.spans.push(span);
-    }
-
-    /// 合并另一个行内内容
-    ///
-    /// # 参数
-    /// - `other`: 要合并的行内内容
-    pub fn extend(&mut self, other: Inline) {
-        self.spans.extend(other.spans);
-    }
-}
-
-/// 行内片段
-///
-/// 表示单个文本片段及其格式。每个片段有特定的渲染样式。
-///
-/// # 变体说明
-/// - `Text`: 纯文本
-/// - `Emphasis`: 强调（斜体）
-/// - `Strong`: 加粗
-/// - `Code`: 行内代码
-/// - `Link`: 链接
-/// - `Image`: 图片（行内）
-/// - `AttachmentRef`: 附件引用
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Span {
-    /// 纯文本
-    Text(String),
-    /// 强调（斜体）
-    Emphasis(Inline),
-    /// 加粗
-    Strong(Inline),
+pub enum Inline {
+    /// 纯文本（带格式）
+    Text {
+        /// 文本内容
+        content: String,
+        /// 文本格式
+        #[serde(default)]
+        format: TextFormat,
+    },
+    /// 加粗（可包含嵌套行内内容）
+    Strong(Vec<Inline>),
+    /// 强调/斜体（可包含嵌套行内内容）
+    Emphasis(Vec<Inline>),
+    /// 删除线（可包含嵌套行内内容）
+    Strikethrough(Vec<Inline>),
     /// 行内代码
     Code(String),
     /// 链接
@@ -194,57 +224,153 @@ pub enum Span {
     /// 图片（行内）
     Image {
         /// 图片来源
-        source: ImageSource,
+        source: String,
         /// 替代文本
         alt: String,
     },
-    /// 附件引用
-    AttachmentRef {
-        /// 显示文本
-        text: String,
-        /// 附件
-        attachment: Attachment,
-    },
+    /// 表情符号
+    Emoji(String),
+    /// 换行
+    LineBreak,
+    /// 软换行
+    SoftBreak,
 }
 
-impl Span {
-    /// 创建纯文本片段
+impl Inline {
+    /// 创建纯文本（无格式）
     ///
     /// # 参数
-    /// - `text`: 文本内容
-    pub fn text(text: impl Into<String>) -> Self {
-        Self::Text(text.into())
+    /// - `s`: 文本内容
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let text = Inline::text("Hello World");
+    /// ```
+    pub fn text(s: impl Into<String>) -> Self {
+        Self::Text {
+            content: s.into(),
+            format: TextFormat::default(),
+        }
     }
 
-    /// 创建强调片段
+    /// 创建带格式的文本
     ///
     /// # 参数
-    /// - `content`: 强调内容
-    pub fn emphasis(content: Inline) -> Self {
-        Self::Emphasis(content)
+    /// - `content`: 文本内容
+    /// - `format`: 文本格式
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::{Inline, TextFormat};
+    ///
+    /// let format = TextFormat::default().with_color("#FF0000");
+    /// let text = Inline::text_with_format("红色文本", format);
+    /// ```
+    pub fn text_with_format(content: impl Into<String>, format: TextFormat) -> Self {
+        Self::Text {
+            content: content.into(),
+            format,
+        }
     }
 
-    /// 创建加粗片段
+    /// 获取文本内容（仅对 Text 变体有效）
+    ///
+    /// # 返回值
+    /// - `Some(&str)`: 文本内容
+    /// - `None`: 非 Text 变体
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text { content, .. } => Some(content),
+            _ => None,
+        }
+    }
+
+    /// 获取文本格式（仅对 Text 变体有效）
+    ///
+    /// # 返回值
+    /// - `Some(&TextFormat)`: 文本格式
+    /// - `None`: 非 Text 变体
+    pub fn format(&self) -> Option<&TextFormat> {
+        match self {
+            Self::Text { format, .. } => Some(format),
+            _ => None,
+        }
+    }
+
+    /// 创建加粗内容
     ///
     /// # 参数
-    /// - `content`: 加粗内容
-    pub fn strong(content: Inline) -> Self {
+    /// - `content`: 要加粗的内容
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let bold = Inline::strong(vec![Inline::text("粗体文本")]);
+    /// ```
+    pub fn strong(content: Vec<Inline>) -> Self {
         Self::Strong(content)
     }
 
-    /// 创建行内代码片段
+    /// 创建强调/斜体内容
+    ///
+    /// # 参数
+    /// - `content`: 要强调的内容
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let italic = Inline::emphasis(vec![Inline::text("斜体文本")]);
+    /// ```
+    pub fn emphasis(content: Vec<Inline>) -> Self {
+        Self::Emphasis(content)
+    }
+
+    /// 创建删除线内容
+    ///
+    /// # 参数
+    /// - `content`: 要添加删除线的内容
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let deleted = Inline::strikethrough(vec![Inline::text("已删除")]);
+    /// ```
+    pub fn strikethrough(content: Vec<Inline>) -> Self {
+        Self::Strikethrough(content)
+    }
+
+    /// 创建行内代码
     ///
     /// # 参数
     /// - `code`: 代码内容
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let code = Inline::code("fn main()");
+    /// ```
     pub fn code(code: impl Into<String>) -> Self {
         Self::Code(code.into())
     }
 
-    /// 创建链接片段
+    /// 创建链接
     ///
     /// # 参数
     /// - `text`: 显示文本
     /// - `target`: 链接目标
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::{Inline, LinkTarget};
+    ///
+    /// let link = Inline::link("点击这里", LinkTarget::external("https://example.com"));
+    /// ```
     pub fn link(text: impl Into<String>, target: LinkTarget) -> Self {
         Self::Link {
             text: text.into(),
@@ -252,67 +378,128 @@ impl Span {
         }
     }
 
-    /// 创建图片片段
+    /// 创建图片
     ///
     /// # 参数
-    /// - `source`: 图片来源
+    /// - `source`: 图片来源 URL 或路径
     /// - `alt`: 替代文本
-    pub fn image(source: ImageSource, alt: impl Into<String>) -> Self {
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let image = Inline::image("image.png", "图片描述");
+    /// ```
+    pub fn image(source: impl Into<String>, alt: impl Into<String>) -> Self {
         Self::Image {
-            source,
+            source: source.into(),
             alt: alt.into(),
         }
     }
 
-    /// 创建附件引用片段
+    /// 创建表情符号
     ///
     /// # 参数
-    /// - `text`: 显示文本
-    /// - `attachment`: 附件
-    pub fn attachment_ref(text: impl Into<String>, attachment: Attachment) -> Self {
-        Self::AttachmentRef {
-            text: text.into(),
-            attachment,
-        }
+    /// - `emoji`: 表情符号字符
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let emoji = Inline::emoji("😀");
+    /// ```
+    pub fn emoji(emoji: impl Into<String>) -> Self {
+        Self::Emoji(emoji.into())
+    }
+
+    /// 创建换行
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let line_break = Inline::line_break();
+    /// ```
+    pub fn line_break() -> Self {
+        Self::LineBreak
+    }
+
+    /// 创建软换行
+    ///
+    /// 软换行表示在渲染时可以选择换行或保留空格的位置，
+    /// 通常用于 Markdown 中的单换行符。
+    ///
+    /// # 示例
+    /// ```
+    /// use pajo_core::model::Inline;
+    ///
+    /// let soft_break = Inline::soft_break();
+    /// ```
+    pub fn soft_break() -> Self {
+        Self::SoftBreak
     }
 
     /// 获取纯文本
     ///
+    /// 将所有行内内容的文本拼接成一个字符串，忽略格式。
+    ///
     /// # 返回值
-    /// 片段的纯文本内容（不包括格式信息）
+    /// 拼接后的纯文本字符串
     ///
     /// # 示例
     /// ```
-    /// use pajo_core::model::{Span, Inline};
+    /// use pajo_core::model::Inline;
     ///
-    /// let span = Span::strong(Inline::text("Hello"));
-    /// assert_eq!(span.as_str(), "Hello");
+    /// let content = vec![
+    ///     Inline::text("Hello "),
+    ///     Inline::strong(vec![Inline::text("World")]),
+    /// ];
+    /// assert_eq!(Inline::extract_plain_text(&content), "Hello World");
     /// ```
-    pub fn as_str(&self) -> String {
+    pub fn as_plain_text(&self) -> String {
         match self {
-            Span::Text(s) => s.clone(),
-            Span::Emphasis(inner) => inner.as_plain_text(),
-            Span::Strong(inner) => inner.as_plain_text(),
-            Span::Code(s) => s.clone(),
-            Span::Link { text, .. } => text.clone(),
-            Span::Image { alt, .. } => alt.clone(),
-            Span::AttachmentRef { text, .. } => text.clone(),
+            Self::Text { content, .. } => content.clone(),
+            Self::Strong(inlines) => Self::extract_plain_text(inlines),
+            Self::Emphasis(inlines) => Self::extract_plain_text(inlines),
+            Self::Strikethrough(inlines) => Self::extract_plain_text(inlines),
+            Self::Code(s) => s.clone(),
+            Self::Link { text, .. } => text.clone(),
+            Self::Image { alt, .. } => alt.clone(),
+            Self::Emoji(s) => s.clone(),
+            Self::LineBreak => "\n".to_string(),
+            Self::SoftBreak => " ".to_string(),
         }
+    }
+
+    /// 从行内内容列表提取纯文本
+    ///
+    /// # 参数
+    /// - `inlines`: 行内内容列表
+    ///
+    /// # 返回值
+    /// 拼接后的纯文本字符串
+    pub fn extract_plain_text(inlines: &[Inline]) -> String {
+        inlines.iter().map(|i| i.as_plain_text()).collect()
     }
 
     /// 检查是否为纯文本
     pub fn is_text(&self) -> bool {
-        matches!(self, Self::Text(_))
-    }
-
-    /// 检查是否为强调
-    pub fn is_emphasis(&self) -> bool {
-        matches!(self, Self::Emphasis(_))
+        matches!(self, Self::Text { .. })
     }
 
     /// 检查是否为加粗
     pub fn is_strong(&self) -> bool {
         matches!(self, Self::Strong(_))
+    }
+
+    /// 检查是否为强调/斜体
+    pub fn is_emphasis(&self) -> bool {
+        matches!(self, Self::Emphasis(_))
+    }
+
+    /// 检查是否为删除线
+    pub fn is_strikethrough(&self) -> bool {
+        matches!(self, Self::Strikethrough(_))
     }
 
     /// 检查是否为代码
@@ -330,112 +517,42 @@ impl Span {
         matches!(self, Self::Image { .. })
     }
 
-    /// 检查是否为附件引用
-    pub fn is_attachment_ref(&self) -> bool {
-        matches!(self, Self::AttachmentRef { .. })
+    /// 检查是否为表情符号
+    pub fn is_emoji(&self) -> bool {
+        matches!(self, Self::Emoji(_))
     }
-}
 
-/// 行内位置
-///
-/// 表示行内内容中的特定位置，用于定位和选择。
-///
-/// # 字段说明
-/// - `span_index`: 片段索引
-/// - `char_offset`: 字符偏移量
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InlinePosition {
-    /// 片段索引
-    pub span_index: usize,
-    /// 字符偏移量
-    pub char_offset: usize,
-}
+    /// 检查是否为换行
+    pub fn is_line_break(&self) -> bool {
+        matches!(self, Self::LineBreak)
+    }
 
-impl InlinePosition {
-    /// 创建新的行内位置
+    /// 检查是否为软换行
+    pub fn is_soft_break(&self) -> bool {
+        matches!(self, Self::SoftBreak)
+    }
+
+    /// 检查是否为空文本
     ///
-    /// # 参数
-    /// - `span_index`: 片段索引
-    /// - `char_offset`: 字符偏移量
-    pub fn new(span_index: usize, char_offset: usize) -> Self {
-        Self {
-            span_index,
-            char_offset,
-        }
-    }
-
-    /// 创建起始位置（第一个片段的第一个字符）
-    pub fn start() -> Self {
-        Self::new(0, 0)
-    }
-}
-
-/// 文本选择
-///
-/// 表示行内内容中的一段选择范围。
-///
-/// # 字段说明
-/// - `start`: 起始位置
-/// - `end`: 结束位置
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TextSelection {
-    /// 起始位置
-    pub start: InlinePosition,
-    /// 结束位置
-    pub end: InlinePosition,
-}
-
-impl TextSelection {
-    /// 创建新的文本选择
-    ///
-    /// # 参数
-    /// - `start`: 起始位置
-    /// - `end`: 结束位置
-    pub fn new(start: InlinePosition, end: InlinePosition) -> Self {
-        Self { start, end }
-    }
-
-    /// 创建从指定范围的选择
-    ///
-    /// # 参数
-    /// - `start_span`: 起始片段索引
-    /// - `start_offset`: 起始字符偏移
-    /// - `end_span`: 结束片段索引
-    /// - `end_offset`: 结束字符偏移
-    pub fn from_range(
-        start_span: usize,
-        start_offset: usize,
-        end_span: usize,
-        end_offset: usize,
-    ) -> Self {
-        Self {
-            start: InlinePosition::new(start_span, start_offset),
-            end: InlinePosition::new(end_span, end_offset),
-        }
-    }
-
-    /// 检查选择是否为空（起始和结束位置相同）
+    /// 对于 Text 和 Code 变体，检查内容是否为空字符串
+    /// 对于其他变体，返回 false
     pub fn is_empty(&self) -> bool {
-        self.start == self.end
+        match self {
+            Self::Text { content, .. } => content.is_empty(),
+            Self::Code(s) => s.is_empty(),
+            Self::Strong(inlines) => inlines.is_empty(),
+            Self::Emphasis(inlines) => inlines.is_empty(),
+            Self::Strikethrough(inlines) => inlines.is_empty(),
+            _ => false,
+        }
     }
+}
 
-    /// 获取选择的片段范围
-    ///
-    /// # 返回值
-    /// 返回包含的所有片段的索引范围
-    pub fn span_range(&self) -> Range<usize> {
-        self.start.span_index..self.end.span_index + 1
-    }
-
-    /// 规范化选择（确保 start <= end）
-    pub fn normalized(&self) -> Self {
-        if self.start.span_index > self.end.span_index
-            || (self.start.span_index == self.end.span_index
-                && self.start.char_offset > self.end.char_offset)
-        {
-            Self::new(self.end.clone(), self.start.clone())
-        } else {
-            self.clone()
+impl Default for Inline {
+    fn default() -> Self {
+        Self::Text {
+            content: String::new(),
+            format: TextFormat::default(),
         }
     }
 }
@@ -445,109 +562,134 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_inline_empty() {
-        let inline = Inline::empty();
-        assert!(inline.is_empty());
-        assert_eq!(inline.span_count(), 0);
-    }
-
-    #[test]
     fn test_inline_text() {
         let inline = Inline::text("Hello");
-        assert!(!inline.is_empty());
-        assert_eq!(inline.span_count(), 1);
+        assert!(inline.is_text());
         assert_eq!(inline.as_plain_text(), "Hello");
+        assert!(!inline.is_empty());
     }
 
     #[test]
-    fn test_inline_from_spans() {
-        let inline = Inline::from_spans(vec![
-            Span::text("Hello "),
-            Span::strong(Inline::text("World")),
+    fn test_inline_empty_text() {
+        let inline = Inline::text("");
+        assert!(inline.is_empty());
+        assert_eq!(inline.as_plain_text(), "");
+    }
+
+    #[test]
+    fn test_inline_strong() {
+        let inline = Inline::strong(vec![Inline::text("Bold")]);
+        assert!(inline.is_strong());
+        assert_eq!(inline.as_plain_text(), "Bold");
+        assert!(!inline.is_empty());
+    }
+
+    #[test]
+    fn test_inline_emphasis() {
+        let inline = Inline::emphasis(vec![Inline::text("Italic")]);
+        assert!(inline.is_emphasis());
+        assert_eq!(inline.as_plain_text(), "Italic");
+    }
+
+    #[test]
+    fn test_inline_strikethrough() {
+        let inline = Inline::strikethrough(vec![Inline::text("Deleted")]);
+        assert!(inline.is_strikethrough());
+        assert_eq!(inline.as_plain_text(), "Deleted");
+        assert!(!inline.is_empty());
+    }
+
+    #[test]
+    fn test_inline_code() {
+        let inline = Inline::code("fn main()");
+        assert!(inline.is_code());
+        assert_eq!(inline.as_plain_text(), "fn main()");
+        assert!(!inline.is_empty());
+    }
+
+    #[test]
+    fn test_inline_link() {
+        let inline = Inline::link("click here", LinkTarget::external("https://example.com"));
+        assert!(inline.is_link());
+        assert_eq!(inline.as_plain_text(), "click here");
+    }
+
+    #[test]
+    fn test_inline_image() {
+        let inline = Inline::image("image.png", "alt text");
+        assert!(inline.is_image());
+        assert_eq!(inline.as_plain_text(), "alt text");
+    }
+
+    #[test]
+    fn test_inline_emoji() {
+        let inline = Inline::emoji("😀");
+        assert!(inline.is_emoji());
+        assert_eq!(inline.as_plain_text(), "😀");
+    }
+
+    #[test]
+    fn test_inline_line_break() {
+        let inline = Inline::line_break();
+        assert!(inline.is_line_break());
+        assert_eq!(inline.as_plain_text(), "\n");
+    }
+
+    #[test]
+    fn test_inline_soft_break() {
+        let inline = Inline::soft_break();
+        assert!(inline.is_soft_break());
+        assert_eq!(inline.as_plain_text(), " ");
+    }
+
+    #[test]
+    fn test_inline_nested() {
+        let inline = Inline::strong(vec![
+            Inline::text("Bold and "),
+            Inline::emphasis(vec![Inline::text("italic")]),
         ]);
-        assert_eq!(inline.span_count(), 2);
-        assert_eq!(inline.as_plain_text(), "Hello World");
+        assert_eq!(inline.as_plain_text(), "Bold and italic");
     }
 
     #[test]
-    fn test_inline_push() {
-        let mut inline = Inline::text("Hello");
-        inline.push(Span::text(" World"));
-        assert_eq!(inline.span_count(), 2);
-        assert_eq!(inline.as_plain_text(), "Hello World");
+    fn test_extract_plain_text() {
+        let inlines = vec![
+            Inline::text("Hello "),
+            Inline::strong(vec![Inline::text("World")]),
+            Inline::text("!"),
+        ];
+        assert_eq!(Inline::extract_plain_text(&inlines), "Hello World!");
     }
 
     #[test]
-    fn test_inline_extend() {
-        let mut inline1 = Inline::text("Hello");
-        let inline2 = Inline::text(" World");
-        inline1.extend(inline2);
-        assert_eq!(inline1.span_count(), 2);
-        assert_eq!(inline1.as_plain_text(), "Hello World");
+    fn test_inline_default() {
+        let inline: Inline = Default::default();
+        assert!(inline.is_text());
+        assert!(inline.is_empty());
     }
 
     #[test]
-    fn test_span_as_str() {
-        assert_eq!(Span::text("Hello").as_str(), "Hello");
-        assert_eq!(Span::code("fn main()").as_str(), "fn main()");
-        assert_eq!(Span::strong(Inline::text("Bold")).as_str(), "Bold");
-        assert_eq!(Span::emphasis(Inline::text("Italic")).as_str(), "Italic");
+    fn test_inline_type_checks() {
+        assert!(Inline::text("text").is_text());
+        assert!(Inline::strong(vec![]).is_strong());
+        assert!(Inline::emphasis(vec![]).is_emphasis());
+        assert!(Inline::strikethrough(vec![]).is_strikethrough());
+        assert!(Inline::code("code").is_code());
+        assert!(Inline::link("text", LinkTarget::external("url")).is_link());
+        assert!(Inline::image("src", "alt").is_image());
+        assert!(Inline::emoji("😀").is_emoji());
+        assert!(Inline::line_break().is_line_break());
+        assert!(Inline::soft_break().is_soft_break());
     }
 
     #[test]
-    fn test_span_type_checks() {
-        assert!(Span::text("text").is_text());
-        assert!(Span::emphasis(Inline::empty()).is_emphasis());
-        assert!(Span::strong(Inline::empty()).is_strong());
-        assert!(Span::code("code").is_code());
-        assert!(Span::link("text", LinkTarget::external("url")).is_link());
-        assert!(Span::image(ImageSource::from_data(vec![]), "alt").is_image());
-        assert!(
-            Span::attachment_ref("text", Attachment::from_embedded("id", "name", vec![]))
-                .is_attachment_ref()
-        );
-    }
-
-    #[test]
-    fn test_inline_position() {
-        let pos = InlinePosition::new(2, 5);
-        assert_eq!(pos.span_index, 2);
-        assert_eq!(pos.char_offset, 5);
-
-        let start = InlinePosition::start();
-        assert_eq!(start.span_index, 0);
-        assert_eq!(start.char_offset, 0);
-    }
-
-    #[test]
-    fn test_text_selection() {
-        let selection = TextSelection::from_range(0, 5, 2, 10);
-        assert_eq!(selection.start.span_index, 0);
-        assert_eq!(selection.start.char_offset, 5);
-        assert_eq!(selection.end.span_index, 2);
-        assert_eq!(selection.end.char_offset, 10);
-        assert!(!selection.is_empty());
-        assert_eq!(selection.span_range(), 0..3);
-    }
-
-    #[test]
-    fn test_text_selection_empty() {
-        let selection = TextSelection::from_range(1, 5, 1, 5);
-        assert!(selection.is_empty());
-    }
-
-    #[test]
-    fn test_text_selection_normalized() {
-        // 反向选择
-        let selection = TextSelection::from_range(2, 10, 0, 5);
-        let normalized = selection.normalized();
-        assert_eq!(normalized.start.span_index, 0);
-        assert_eq!(normalized.end.span_index, 2);
-
-        // 正向选择
-        let selection = TextSelection::from_range(0, 5, 2, 10);
-        let normalized = selection.normalized();
-        assert_eq!(normalized.start.span_index, 0);
-        assert_eq!(normalized.end.span_index, 2);
+    fn test_serialize_deserialize() {
+        let inline = Inline::strong(vec![
+            Inline::text("Hello "),
+            Inline::emphasis(vec![Inline::text("World")]),
+        ]);
+        let json = serde_json::to_string(&inline).unwrap();
+        let deserialized: Inline = serde_json::from_str(&json).unwrap();
+        assert_eq!(inline, deserialized);
     }
 }

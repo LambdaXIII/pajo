@@ -5,6 +5,7 @@
 //! - [`Theme`]: 主题接口，提供颜色和样式信息
 //! - [`RenderContext`]: 渲染上下文，提供渲染所需的全部信息
 //! - [`BlockRenderer`]: 块渲染器 trait，用于将 Block 渲染到 UI
+//! - [`BlockRendererFactory`]: 块渲染器工厂 trait，用于创建渲染器实例
 //! - [`RenderResult`]: 渲染结果枚举
 //!
 //! # 设计说明
@@ -12,13 +13,30 @@
 //! - `Theme` trait 使用 trait object (`dyn Theme`) 避免依赖具体类型
 //! - `RenderContext` trait 提供渲染所需的所有操作
 //! - `Rect` 是一个简单的值类型，可转换为具体的 GUI 矩形类型
-//!
-//! # 重要约束
-//! 内置块类型（Heading、Paragraph 等）使用内置渲染器，不可覆盖。
-//! 插件只能为 BlockKind::Custom 注册渲染器。
 
-use crate::core::BlockId;
-use crate::model::{Block, Document};
+use crate::model::Block;
+
+// ============================================================================
+// 渲染结果
+// ============================================================================
+
+/// 渲染结果
+///
+/// 表示块渲染操作的返回状态。
+///
+/// # 变体说明
+/// - `Ok`: 渲染成功完成
+/// - `UseDefault`: 使用默认渲染（渲染器无法处理此块类型）
+/// - `Error`: 渲染过程中发生错误
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderResult {
+    /// 渲染成功
+    Ok,
+    /// 使用默认渲染
+    UseDefault,
+    /// 渲染错误
+    Error,
+}
 
 // ============================================================================
 // 抽象类型定义
@@ -97,6 +115,53 @@ impl Default for Rect {
     }
 }
 
+/// 渲染样式
+///
+/// 定义文本渲染时可应用的各种样式。
+///
+/// # 设计说明
+/// 样式采用栈式管理，支持样式的嵌套和组合。渲染器通过样式栈
+/// 追踪当前激活的样式，确保样式正确应用到文本片段。
+///
+/// # 样式优先级
+/// 当多个样式同时激活时，后推送的样式会与之前的样式叠加。
+/// 例如，同时激活 Bold 和 Italic 会产生粗斜体效果。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Style {
+    /// 粗体
+    ///
+    /// 增加文本字重，使其更加醒目。
+    Bold,
+    
+    /// 斜体
+    ///
+    /// 文本倾斜显示，常用于强调或引用。
+    Italic,
+    
+    /// 删除线
+    ///
+    /// 在文本中间绘制水平线，表示已删除或废弃。
+    Strikethrough,
+    
+    /// 行内代码
+    ///
+    /// 使用等宽字体和特殊背景显示，用于代码片段。
+    Code,
+    
+    /// 链接
+    ///
+    /// 表示可点击的超链接文本。
+    Link,
+    
+    /// 自定义颜色
+    ///
+    /// 使用 RGBA 格式指定文本颜色。
+    ///
+    /// # 参数
+    /// 元组包含四个 f32 值：(红, 绿, 蓝, 透明度)，范围 0.0-1.0
+    Color((f32, f32, f32, f32)),
+}
+
 /// 主题接口
 ///
 /// 提供渲染所需的颜色、字体和样式信息。
@@ -157,60 +222,18 @@ pub trait Theme: Send + Sync {
 /// 具体的实现由 pajo crate 提供，封装 egui 等框架的具体操作。
 ///
 /// # 核心功能
-/// - 访问当前文档和主题
+/// - 访问当前主题
 /// - 获取当前渲染位置和可用空间
 /// - 添加 UI 元素（文本、间距等）
 ///
 /// # 线程安全
 /// RenderContext trait 不要求 Send + Sync，因为渲染通常在主线程进行。
 /// 但具体实现可能有自己的线程安全要求。
-///
-/// # 示例
-/// ```no_run
-/// use pajo_core::plugin::{RenderContext, RenderResult, BlockRenderer};
-/// use pajo_core::model::Block;
-///
-/// struct MyRenderer;
-///
-/// impl BlockRenderer for MyRenderer {
-///     fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult {
-///         // 获取主题信息
-///         let theme = ctx.theme();
-///         let text_color = theme.text_color();
-///
-///         // 获取文档信息
-///         let doc = ctx.document();
-///
-///         // 获取当前块 ID
-///         let block_id = ctx.current_block_id();
-///
-///         // 渲染内容
-///         ctx.add_space(10.0);
-///         ctx.label("Hello, World!");
-///
-///         RenderResult::ok()
-///     }
-///
-///     fn supports(&self, block: &Block) -> bool {
-///         true
-///     }
-/// }
-/// ```
 pub trait RenderContext {
     /// 获取当前主题
     ///
     /// 返回主题接口的引用，用于获取颜色、字体等信息。
     fn theme(&self) -> &dyn Theme;
-
-    /// 获取当前文档
-    ///
-    /// 返回当前正在渲染的文档。
-    fn document(&self) -> &Document;
-
-    /// 获取当前块 ID
-    ///
-    /// 返回当前正在渲染的块的唯一标识符。
-    fn current_block_id(&self) -> &BlockId;
 
     /// 添加垂直间距
     ///
@@ -226,10 +249,6 @@ pub trait RenderContext {
     ///
     /// # 参数
     /// - `text`: 要显示的文本内容
-    ///
-    /// # 设计说明
-    /// 这是一个基础的文本渲染方法，具体样式由主题决定。
-    /// 如需更复杂的文本渲染（如富文本），可以使用其他方法或直接访问底层 UI 框架。
     fn label(&mut self, text: &str);
 
     /// 获取可用宽度
@@ -241,154 +260,212 @@ pub trait RenderContext {
     ///
     /// 返回当前可用于渲染的矩形区域。
     fn available_rect(&self) -> Rect;
-}
-
-// ============================================================================
-// 渲染结果
-// ============================================================================
-
-/// 渲染结果
-///
-/// 表示块渲染操作的返回结果。
-///
-/// # 变体说明
-/// - `Ok`: 渲染成功，停止处理
-/// - `Continue`: 渲染成功，继续处理子元素
-/// - `UseDefault`: 使用默认渲染器
-/// - `Error`: 渲染失败
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RenderResult {
-    /// 渲染成功
+    
+    /// 推送样式到样式栈
     ///
-    /// 表示渲染已完成，不需要进一步处理。
-    Ok,
-
-    /// 渲染成功，继续处理子元素
-    ///
-    /// 表示当前块已渲染，但需要继续处理其子元素。
-    /// 适用于包含嵌套块的块类型（如 Quote、ListItem）。
-    Continue,
-
-    /// 使用默认渲染器
-    ///
-    /// 表示当前渲染器无法处理此块，应该使用默认渲染器。
-    /// 用于实现渲染器链：当自定义渲染器不支持时，回退到默认渲染器。
-    UseDefault,
-
-    /// 渲染失败
-    ///
-    /// 表示渲染过程中发生错误。
-    /// 包含错误信息字符串。
-    Error(String),
-}
-
-impl RenderResult {
-    /// 创建成功的渲染结果
-    pub fn ok() -> Self {
-        Self::Ok
-    }
-
-    /// 创建继续处理的渲染结果
-    pub fn continue_processing() -> Self {
-        Self::Continue
-    }
-
-    /// 使用默认渲染器
-    pub fn use_default() -> Self {
-        Self::UseDefault
-    }
-
-    /// 创建错误的渲染结果
+    /// 将指定样式添加到样式栈顶部，后续渲染的文本将应用此样式。
     ///
     /// # 参数
-    /// - `message`: 错误信息
-    pub fn error(message: impl Into<String>) -> Self {
-        Self::Error(message.into())
-    }
-
-    /// 检查是否成功
-    pub fn is_ok(&self) -> bool {
-        matches!(self, Self::Ok | Self::Continue)
-    }
-
-    /// 检查是否需要使用默认渲染器
-    pub fn should_use_default(&self) -> bool {
-        matches!(self, Self::UseDefault)
-    }
-
-    /// 检查是否为错误
-    pub fn is_error(&self) -> bool {
-        matches!(self, Self::Error(_))
-    }
+    /// - `style`: 要推送的样式
+    ///
+    /// # 设计说明
+    /// 样式栈支持嵌套，可以连续推送多个样式。
+    /// 所有激活的样式会叠加应用到文本上。
+    ///
+    /// # 示例
+    /// ```no_run
+    /// use pajo_core::plugin::{RenderContext, Style};
+    ///
+    /// fn render_bold_italic(ctx: &mut dyn RenderContext) {
+    ///     ctx.push_style(Style::Bold);
+    ///     ctx.push_style(Style::Italic);
+    ///     ctx.label("Bold and Italic");
+    ///     ctx.pop_style();
+    ///     ctx.pop_style();
+    /// }
+    /// ```
+    fn push_style(&mut self, style: Style);
+    
+    /// 弹出样式栈顶样式
+    ///
+    /// 移除样式栈顶部的样式，恢复到之前的样式状态。
+    ///
+    /// # 设计说明
+    /// 每次调用 `push_style` 后，都应该在适当的时候调用 `pop_style`
+    /// 以保持样式栈的平衡。建议使用 RAII 模式管理样式生命周期。
+    fn pop_style(&mut self);
+    
+    /// 获取当前累积样式
+    ///
+    /// 返回样式栈中所有激活样式的列表。
+    ///
+    /// # 返回值
+    /// 返回当前激活的所有样式，按推送顺序排列（最早的在前）。
+    ///
+    /// # 设计说明
+    /// 此方法用于查询当前样式状态，帮助渲染器决定如何渲染文本。
+    fn current_style(&self) -> Vec<Style>;
 }
+
+// ============================================================================
+// 块渲染器
+// ============================================================================
 
 /// 块渲染器 trait
 ///
 /// 所有块渲染器必须实现此 trait，用于将 Block 渲染到 UI。
 ///
 /// # 线程安全
-/// BlockRenderer 必须实现 Send 和 Sync，以支持多线程渲染。
-///
-/// # 重要约束
-/// 内置块类型（Heading、Paragraph 等）使用内置渲染器，不可覆盖。
-/// 插件只能为 BlockKind::Custom 注册渲染器。
+/// BlockRenderer 必须实现 Send，以支持在不同线程创建和传递。
+/// 但渲染操作本身通常在主线程进行。
 ///
 /// # 设计说明
-/// - `render`: 渲染块的核心方法（泛型方法，接受任何实现了 RenderContext 的上下文）
-/// - `supports`: 检查是否支持渲染指定块
-/// - `priority`: 渲染器优先级（数值越大优先级越高）
-///
-/// # 注意
-/// render 方法是泛型方法，可以接受任何实现了 RenderContext trait 的上下文类型。
-/// 这样设计的好处是：
-/// - 渲染器不需要在类型定义时指定上下文类型
-/// - 同一个渲染器可以用于不同的渲染上下文
-/// - 更符合 Rust 的 trait 约束习惯
+/// - `render`: 渲染块的核心方法
+/// - `needs_update`: 检查是否需要更新
+/// - `update`: 更新渲染器状态
+/// - `estimate_height`: 预估渲染高度
 ///
 /// # 示例
 /// ```no_run
-/// use pajo_core::plugin::{BlockRenderer, RenderContext, RenderResult};
-/// use pajo_core::model::Block;
+/// use pajo_core::plugin::{BlockRenderer, RenderContext};
 ///
 /// struct CustomBlockRenderer;
 ///
 /// impl BlockRenderer for CustomBlockRenderer {
-///     fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult {
-///         // 获取主题信息
-///         let theme = ctx.theme();
-///         let text_color = theme.text_color();
-///
-///         // 获取文档信息
-///         let doc = ctx.document();
-///
-///         // 渲染内容
-///         ctx.add_space(10.0);
+///     fn render(&mut self, ctx: &mut dyn RenderContext) {
+///         // 渲染逻辑...
 ///         ctx.label("Hello, World!");
-///
-///         RenderResult::ok()
 ///     }
 ///
-///     fn supports(&self, block: &Block) -> bool {
-///         // 只支持特定类型的自定义块
-///         matches!(
-///             &block.kind,
-///             pajo_core::model::BlockKind::Custom { block_type, .. } if block_type == "my_custom_type"
-///         )
+///     fn update(&mut self) {
+///         // 更新状态...
 ///     }
 ///
-///     fn priority(&self) -> i32 {
-///         10  // 高优先级
+///     fn estimate_height(&self, _available_width: f32) -> f32 {
+///         // 预估高度
+///         20.0
 ///     }
 /// }
 /// ```
-pub trait BlockRenderer: Send + Sync {
-    fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult;
+pub trait BlockRenderer: Send {
+    /// 渲染块
+    ///
+    /// # 参数
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 设计说明
+    /// 此方法执行实际的渲染操作，使用提供的上下文添加 UI 元素。
+    fn render(&mut self, ctx: &mut dyn RenderContext);
 
-    fn supports(&self, block: &Block) -> bool;
-
-    fn priority(&self) -> i32 {
-        0
+    /// 检查是否需要更新
+    ///
+    /// # 返回值
+    /// 如果需要重新渲染，返回 true。
+    ///
+    /// # 默认实现
+    /// 默认返回 false，表示不需要更新。
+    fn needs_update(&self) -> bool {
+        false
     }
+
+    /// 更新渲染器状态
+    ///
+    /// # 设计说明
+    /// 当 needs_update 返回 true 时，此方法会被调用来更新渲染器状态。
+    fn update(&mut self);
+
+    /// 预估渲染高度
+    ///
+    /// # 参数
+    /// - `available_width`: 可用宽度（像素）
+    ///
+    /// # 返回值
+    /// 返回预估的渲染高度（像素）。
+    ///
+    /// # 设计说明
+    /// 用于布局计算，帮助确定滚动区域和虚拟列表的项高度。
+    fn estimate_height(&self, available_width: f32) -> f32;
+}
+
+/// 块渲染器工厂 trait
+///
+/// 用于创建特定块类型的渲染器实例。
+///
+/// # 线程安全
+/// BlockRendererFactory 必须实现 Send 和 Sync，以支持多线程环境。
+///
+/// # 设计说明
+/// - `block_type_id`: 返回支持的块类型标识
+/// - `priority`: 返回工厂优先级（数值越大优先级越高）
+/// - `create`: 创建渲染器实例
+///
+/// # 示例
+/// ```no_run
+/// use pajo_core::plugin::{BlockRenderer, BlockRendererFactory, RenderContext};
+/// use pajo_core::model::Block;
+///
+/// struct MyRendererFactory;
+///
+/// impl BlockRendererFactory for MyRendererFactory {
+///     fn block_type_id(&self) -> &'static str {
+///         "my_custom_block"
+///     }
+///
+///     fn priority(&self) -> i32 {
+///         10
+///     }
+///
+///     fn create(&self, block: &dyn Block) -> Box<dyn BlockRenderer> {
+///         Box::new(MyRenderer::new(block))
+///     }
+/// }
+///
+/// struct MyRenderer;
+///
+/// impl MyRenderer {
+///     fn new(_block: &dyn Block) -> Self {
+///         Self
+///     }
+/// }
+///
+/// impl BlockRenderer for MyRenderer {
+///     fn render(&mut self, ctx: &mut dyn RenderContext) {
+///         ctx.label("Custom Block");
+///     }
+///
+///     fn update(&mut self) {
+///         // 更新状态...
+///     }
+///
+///     fn estimate_height(&self, _available_width: f32) -> f32 {
+///         20.0
+///     }
+/// }
+/// ```
+pub trait BlockRendererFactory: Send + Sync {
+    /// 返回支持的块类型标识
+    ///
+    /// # 返回值
+    /// 返回此工厂可以创建渲染器的块类型标识符。
+    fn block_type_id(&self) -> &'static str;
+
+    /// 返回工厂优先级
+    ///
+    /// # 返回值
+    /// 返回优先级数值，数值越大优先级越高。
+    ///
+    /// # 设计说明
+    /// 当多个工厂支持同一块类型时，优先级高的工厂会被使用。
+    fn priority(&self) -> i32;
+
+    /// 创建渲染器实例
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    ///
+    /// # 返回值
+    /// 返回创建的渲染器实例。
+    fn create(&self, block: &dyn Block) -> Box<dyn BlockRenderer>;
 }
 
 /// 内置块类型列表
@@ -421,8 +498,8 @@ pub fn is_builtin_block_type(block_type: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::block::{BlockKind, SourceInfo};
-    use crate::model::Document;
+    use crate::core::BlockId;
+    use crate::model::block::SourceInfo;
 
     /// 测试主题
     struct TestTheme {
@@ -490,23 +567,14 @@ mod tests {
 
     /// 测试渲染上下文（用于测试）
     struct TestContext {
-        document: Document,
-        current_block_id: BlockId,
         theme: TestTheme,
         available_width: f32,
+        style_stack: Vec<Style>,
     }
 
     impl RenderContext for TestContext {
         fn theme(&self) -> &dyn Theme {
             &self.theme
-        }
-
-        fn document(&self) -> &Document {
-            &self.document
-        }
-
-        fn current_block_id(&self) -> &BlockId {
-            &self.current_block_id
         }
 
         fn add_space(&mut self, _amount: f32) {
@@ -524,122 +592,128 @@ mod tests {
         fn available_rect(&self) -> Rect {
             Rect::new(0.0, 0.0, self.available_width, 1000.0)
         }
+
+        fn push_style(&mut self, style: Style) {
+            self.style_stack.push(style);
+        }
+
+        fn pop_style(&mut self) {
+            self.style_stack.pop();
+        }
+
+        fn current_style(&self) -> Vec<Style> {
+            self.style_stack.clone()
+        }
     }
 
     /// 测试渲染器
     struct TestRenderer {
-        priority: i32,
+        needs_update: bool,
+        height: f32,
     }
 
     impl TestRenderer {
+        fn new(height: f32) -> Self {
+            Self {
+                needs_update: false,
+                height,
+            }
+        }
+
+        fn with_needs_update(mut self, needs_update: bool) -> Self {
+            self.needs_update = needs_update;
+            self
+        }
+    }
+
+    impl BlockRenderer for TestRenderer {
+        fn render(&mut self, _ctx: &mut dyn RenderContext) {
+            // 测试实现
+        }
+
+        fn needs_update(&self) -> bool {
+            self.needs_update
+        }
+
+        fn update(&mut self) {
+            self.needs_update = false;
+        }
+
+        fn estimate_height(&self, _available_width: f32) -> f32 {
+            self.height
+        }
+    }
+
+    /// 测试块类型
+    struct TestBlock {
+        id: BlockId,
+        source: SourceInfo,
+    }
+
+    impl TestBlock {
+        fn new() -> Self {
+            Self {
+                id: BlockId::new(),
+                source: SourceInfo::core("test.md", 1..2),
+            }
+        }
+    }
+
+    impl Block for TestBlock {
+        fn id(&self) -> BlockId {
+            self.id.clone()
+        }
+
+        fn source(&self) -> &SourceInfo {
+            &self.source
+        }
+
+        fn block_type_id(&self) -> &'static str {
+            "test"
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn clone_box(&self) -> Box<dyn Block> {
+            Box::new(TestBlock {
+                id: self.id.clone(),
+                source: self.source.clone(),
+            })
+        }
+
+        fn fmt_debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TestBlock")
+                .field("id", &self.id)
+                .field("source", &self.source)
+                .finish()
+        }
+    }
+
+    /// 测试渲染器工厂
+    struct TestRendererFactory {
+        priority: i32,
+    }
+
+    impl TestRendererFactory {
         fn new(priority: i32) -> Self {
             Self { priority }
         }
     }
 
-    impl BlockRenderer for TestRenderer {
-        fn render(&self, _block: &Block, _ctx: &mut dyn RenderContext) -> RenderResult {
-            RenderResult::ok()
-        }
-
-        fn supports(&self, block: &Block) -> bool {
-            block.kind.is_custom()
+    impl BlockRendererFactory for TestRendererFactory {
+        fn block_type_id(&self) -> &'static str {
+            "test"
         }
 
         fn priority(&self) -> i32 {
             self.priority
         }
-    }
 
-    fn create_test_block() -> Block {
-        Block::new(
-            BlockKind::custom("test_type", serde_json::json!({"key": "value"})),
-            SourceInfo::core("test.md", 1..2),
-        )
-    }
-
-    fn create_test_document() -> Document {
-        let source = crate::model::document::Source::single("test.md");
-        Document::new(source, vec![create_test_block()])
-    }
-
-    #[test]
-    fn test_render_result_ok() {
-        let result = RenderResult::ok();
-        assert!(result.is_ok());
-        assert!(!result.should_use_default());
-        assert!(!result.is_error());
-    }
-
-    #[test]
-    fn test_render_result_continue() {
-        let result = RenderResult::continue_processing();
-        assert!(result.is_ok());
-        assert!(!result.should_use_default());
-        assert!(!result.is_error());
-    }
-
-    #[test]
-    fn test_render_result_use_default() {
-        let result = RenderResult::use_default();
-        assert!(!result.is_ok());
-        assert!(result.should_use_default());
-        assert!(!result.is_error());
-    }
-
-    #[test]
-    fn test_render_result_error() {
-        let result = RenderResult::error("Test error");
-        assert!(!result.is_ok());
-        assert!(!result.should_use_default());
-        assert!(result.is_error());
-    }
-
-    #[test]
-    fn test_block_renderer() {
-        let renderer = TestRenderer::new(10);
-        let block = create_test_block();
-
-        assert!(renderer.supports(&block));
-        assert_eq!(renderer.priority(), 10);
-    }
-
-    #[test]
-    fn test_block_renderer_render() {
-        let renderer = TestRenderer::new(10);
-        let block = create_test_block();
-        let doc = create_test_document();
-        let mut ctx = TestContext {
-            document: doc,
-            current_block_id: BlockId::new(),
-            theme: TestTheme {
-                name: "default".to_string(),
-                is_dark: false,
-            },
-            available_width: 800.0,
-        };
-
-        let result = renderer.render(&block, &mut ctx);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_render_context() {
-        let doc = create_test_document();
-        let ctx = TestContext {
-            document: doc,
-            current_block_id: BlockId::new(),
-            theme: TestTheme {
-                name: "dark".to_string(),
-                is_dark: true,
-            },
-            available_width: 800.0,
-        };
-
-        assert_eq!(ctx.theme().name(), "dark");
-        assert!(ctx.theme().is_dark());
-        assert_eq!(ctx.document().blocks().len(), 1);
-        assert_eq!(ctx.available_width(), 800.0);
+        fn create(&self, _block: &dyn Block) -> Box<dyn BlockRenderer> {
+            Box::new(TestRenderer::new(20.0))
+        }
     }
 
     #[test]
@@ -656,11 +730,98 @@ mod tests {
     }
 
     #[test]
+    fn test_render_context() {
+        let ctx = TestContext {
+            theme: TestTheme {
+                name: "dark".to_string(),
+                is_dark: true,
+            },
+            available_width: 800.0,
+            style_stack: Vec::new(),
+        };
+
+        assert_eq!(ctx.theme().name(), "dark");
+        assert!(ctx.theme().is_dark());
+        assert_eq!(ctx.available_width(), 800.0);
+    }
+
+    #[test]
+    fn test_block_renderer() {
+        let renderer = TestRenderer::new(50.0);
+        assert!(!renderer.needs_update());
+        assert_eq!(renderer.estimate_height(800.0), 50.0);
+    }
+
+    #[test]
+    fn test_block_renderer_with_update() {
+        let mut renderer = TestRenderer::new(50.0).with_needs_update(true);
+        assert!(renderer.needs_update());
+
+        renderer.update();
+        assert!(!renderer.needs_update());
+    }
+
+    #[test]
+    fn test_block_renderer_factory() {
+        let factory = TestRendererFactory::new(10);
+        assert_eq!(factory.block_type_id(), "test");
+        assert_eq!(factory.priority(), 10);
+
+        let block = TestBlock::new();
+        let renderer = factory.create(&block);
+        assert_eq!(renderer.estimate_height(800.0), 20.0);
+    }
+
+    #[test]
     fn test_is_builtin_block_type() {
         assert!(is_builtin_block_type("heading"));
         assert!(is_builtin_block_type("paragraph"));
         assert!(is_builtin_block_type("code"));
         assert!(!is_builtin_block_type("custom_type"));
         assert!(!is_builtin_block_type("my_plugin_block"));
+    }
+
+    #[test]
+    fn test_style_stack() {
+        let mut ctx = TestContext {
+            theme: TestTheme {
+                name: "light".to_string(),
+                is_dark: false,
+            },
+            available_width: 800.0,
+            style_stack: Vec::new(),
+        };
+
+        // 初始状态：样式栈为空
+        assert!(ctx.current_style().is_empty());
+
+        // 推送样式
+        ctx.push_style(Style::Bold);
+        assert_eq!(ctx.current_style(), vec![Style::Bold]);
+
+        ctx.push_style(Style::Italic);
+        assert_eq!(ctx.current_style(), vec![Style::Bold, Style::Italic]);
+
+        // 弹出样式
+        ctx.pop_style();
+        assert_eq!(ctx.current_style(), vec![Style::Bold]);
+
+        ctx.pop_style();
+        assert!(ctx.current_style().is_empty());
+    }
+
+    #[test]
+    fn test_style_equality() {
+        // 测试样式相等性
+        assert_eq!(Style::Bold, Style::Bold);
+        assert_ne!(Style::Bold, Style::Italic);
+        
+        // 测试颜色样式
+        let color1 = Style::Color((1.0, 0.0, 0.0, 1.0));
+        let color2 = Style::Color((1.0, 0.0, 0.0, 1.0));
+        let color3 = Style::Color((0.0, 1.0, 0.0, 1.0));
+        
+        assert_eq!(color1, color2);
+        assert_ne!(color1, color3);
     }
 }

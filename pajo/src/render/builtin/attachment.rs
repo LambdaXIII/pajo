@@ -2,7 +2,7 @@
 //!
 //! 本模块实现附件块（Attachment）的渲染逻辑。
 
-use pajo_core::model::{AttachmentKind, Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -37,69 +37,6 @@ impl AttachmentRenderer {
 
     /// 内边距
     const PADDING: f32 = 12.0;
-
-    /// 获取附件图标
-    ///
-    /// # 参数
-    /// - `kind`: 附件类型
-    ///
-    /// # 返回值
-    /// 返回对应的图标字符
-    fn get_icon(&self, kind: &AttachmentKind) -> &'static str {
-        match kind {
-            AttachmentKind::File { path } => {
-                // 根据文件扩展名返回不同图标
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                match ext.as_str() {
-                    "pdf" => "📄",
-                    "doc" | "docx" => "📝",
-                    "xls" | "xlsx" => "📊",
-                    "ppt" | "pptx" => "📽",
-                    "zip" | "rar" | "7z" => "📦",
-                    "mp3" | "wav" | "flac" => "🎵",
-                    "mp4" | "avi" | "mkv" => "🎬",
-                    _ => "📎",
-                }
-            }
-            AttachmentKind::Url { .. } => "🔗",
-            AttachmentKind::Embedded { .. } => "💾",
-        }
-    }
-
-    /// 获取附件类型描述
-    ///
-    /// # 参数
-    /// - `kind`: 附件类型
-    ///
-    /// # 返回值
-    /// 返回类型描述字符串
-    fn get_type_description(&self, kind: &AttachmentKind) -> String {
-        match kind {
-            AttachmentKind::File { path } => {
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("未知")
-                    .to_uppercase();
-                format!("本地文件 ({})", ext)
-            }
-            AttachmentKind::Url { .. } => "网络链接".to_string(),
-            AttachmentKind::Embedded { data } => {
-                let size = data.len();
-                if size < 1024 {
-                    format!("内嵌数据 ({} B)", size)
-                } else if size < 1024 * 1024 {
-                    format!("内嵌数据 ({:.1} KB)", size as f64 / 1024.0)
-                } else {
-                    format!("内嵌数据 ({:.1} MB)", size as f64 / (1024.0 * 1024.0))
-                }
-            }
-        }
-    }
 }
 
 impl Default for AttachmentRenderer {
@@ -109,102 +46,91 @@ impl Default for AttachmentRenderer {
 }
 
 impl AttachmentRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Attachment { attachment } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
+    /// 渲染附件块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 AttachmentBlock 类型实现后，通过 as_any() downcast 获取 attachment
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "attachment" {
+            return RenderResult::UseDefault;
+        }
 
-            egui::Frame::none()
-                .fill(theme.colors.surface)
-                .rounding(Self::ROUNDING)
-                .inner_margin(egui::vec2(Self::PADDING, Self::PADDING))
-                .show(ctx.egui_ui(), |ui| {
-                    ui.horizontal(|ui| {
-                        let icon = self.get_icon(&attachment.kind);
-                        ui.label(egui::RichText::new(icon).size(Self::ICON_SIZE));
+        // TODO: 当 AttachmentBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let attachment_block = block.as_any().downcast_ref::<AttachmentBlock>().unwrap();
+        // let attachment = attachment_block.attachment();
 
-                        ui.add_space(8.0);
+        let theme = ctx.concrete_theme().clone();
 
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new(&attachment.name)
-                                    .strong()
-                                    .color(theme.colors.text_primary),
-                            );
+        egui::Frame::none()
+            .fill(theme.colors.surface)
+            .rounding(Self::ROUNDING)
+            .inner_margin(egui::vec2(Self::PADDING, Self::PADDING))
+            .show(ctx.egui_ui(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("📎").size(Self::ICON_SIZE));
 
-                            let type_desc = self.get_type_description(&attachment.kind);
-                            ui.label(
-                                egui::RichText::new(type_desc)
-                                    .small()
-                                    .color(theme.colors.text_secondary),
-                            );
-                        });
+                    ui.add_space(8.0);
+
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("[Attachment Name]")
+                                .strong()
+                                .color(theme.colors.text_primary),
+                        );
+
+                        ui.label(
+                            egui::RichText::new("[Attachment type]")
+                                .small()
+                                .color(theme.colors.text_secondary),
+                        );
                     });
                 });
+            });
 
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+        ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
 
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
-        }
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Attachment { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "attachment"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Attachment, Inline, SourceInfo};
 
     #[test]
     fn test_attachment_renderer_new() {
         let renderer = AttachmentRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::attachment(Attachment::from_file(
-                "file-001",
-                "test.pdf"
-            )),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("attachment"));
     }
 
     #[test]
     fn test_attachment_renderer_supports() {
         let renderer = AttachmentRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持附件块
-        let attachment_block = Block::new(
-            BlockKind::attachment(Attachment::from_file("file-001", "test.pdf")),
-            source.clone(),
-        );
-        assert!(renderer.supports(&attachment_block));
+        assert!(renderer.supports("attachment"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
-    }
-
-    #[test]
-    fn test_attachment_renderer_icon() {
-        let renderer = AttachmentRenderer::new();
-
-        // 测试文件图标
-        let file_kind = AttachmentKind::file("document.pdf");
-        assert_eq!(renderer.get_icon(&file_kind), "📄");
-
-        // 测试 URL 图标
-        let url_kind = AttachmentKind::url("https://example.com");
-        assert_eq!(renderer.get_icon(&url_kind), "🔗");
-
-        // 测试内嵌数据图标
-        let embedded_kind = AttachmentKind::embedded(vec![0x00, 0x01]);
-        assert_eq!(renderer.get_icon(&embedded_kind), "💾");
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("heading"));
     }
 }

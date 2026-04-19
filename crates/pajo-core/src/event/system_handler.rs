@@ -184,18 +184,62 @@ impl EventHandler for SystemEventHandler {
 mod tests {
     use super::*;
     use crate::core::BlockId;
-    use crate::model::block::{Block, BlockKind, SourceInfo};
-    use crate::model::inline::Inline;
+    use crate::model::block::{Block, SourceInfo};
+    use std::any::Any;
     use std::path::PathBuf;
+
+    /// 测试用的简单块实现
+    struct TestBlock {
+        id: BlockId,
+        source: SourceInfo,
+    }
+
+    impl TestBlock {
+        fn new(source: SourceInfo) -> Self {
+            Self {
+                id: BlockId::new(),
+                source,
+            }
+        }
+    }
+
+    impl Block for TestBlock {
+        fn id(&self) -> BlockId {
+            self.id.clone()
+        }
+
+        fn source(&self) -> &SourceInfo {
+            &self.source
+        }
+
+        fn block_type_id(&self) -> &'static str {
+            "test.block"
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn clone_box(&self) -> Box<dyn Block> {
+            Box::new(TestBlock {
+                id: self.id.clone(),
+                source: self.source.clone(),
+            })
+        }
+
+        fn fmt_debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TestBlock")
+                .field("id", &self.id)
+                .field("source", &self.source)
+                .finish()
+        }
+    }
 
     /// 创建测试文档
     fn create_test_document() -> crate::model::Document {
         let source = crate::model::document::Source::single("test.md");
         let block_source = SourceInfo::core("test.md", 1..2);
-        let blocks = vec![Block::new(
-            BlockKind::h1(Inline::text("Test Document")),
-            block_source,
-        )];
+        let blocks: Vec<Box<dyn Block>> = vec![Box::new(TestBlock::new(block_source))];
         crate::model::Document::new(source, blocks)
     }
 

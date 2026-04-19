@@ -2,7 +2,7 @@
 //!
 //! 本模块实现标题块（Heading）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -58,47 +58,69 @@ impl Default for HeadingRenderer {
 }
 
 impl HeadingRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Heading { level, content } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-            let scale = self.get_scale(*level);
-            let font_size = theme.typography.base_size * scale;
-
-            ctx.egui_ui().add_space(theme.spacing.heading_gap);
-
-            let text = content.as_plain_text();
-            ctx.egui_ui().label(
-                egui::RichText::new(&text)
-                    .size(font_size)
-                    .strong()
-                    .color(theme.colors.heading),
-            );
-
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染标题块
+    ///
+    /// # 参数
+    /// - `_block`: 要渲染的块（必须是标题块）
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 HeadingBlock 类型实现后，通过 as_any() downcast 获取 level 和 content
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "heading" {
+            return RenderResult::UseDefault;
         }
+
+        // TODO: 当 HeadingBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let heading_block = block.as_any().downcast_ref::<HeadingBlock>().unwrap();
+        // let level = heading_block.level();
+        // let content = heading_block.content();
+
+        // 临时实现：使用 heading_level() 获取级别，内容显示为占位符
+        let theme = ctx.concrete_theme().clone();
+        let level = block.heading_level().unwrap_or(1);
+        let scale = self.get_scale(level);
+        let font_size = theme.typography.base_size * scale;
+
+        ctx.egui_ui().add_space(theme.spacing.heading_gap);
+
+        // 临时显示占位符文本
+        ctx.egui_ui().label(
+            egui::RichText::new(format!("[Heading {}]", level))
+                .size(font_size)
+                .strong()
+                .color(theme.colors.heading),
+        );
+
+        ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Heading { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "heading"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_heading_renderer_new() {
         let renderer = HeadingRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::h1(Inline::text("Test")),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("heading"));
     }
 
     #[test]
@@ -116,17 +138,12 @@ mod tests {
     #[test]
     fn test_heading_renderer_supports() {
         let renderer = HeadingRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持标题块
-        let heading_block = Block::new(BlockKind::h1(Inline::text("Title")), source.clone());
-        assert!(renderer.supports(&heading_block));
+        assert!(renderer.supports("heading"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("code"));
     }
 }

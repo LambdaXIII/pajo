@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::core::ParseError;
 use crate::model::Block;
-use crate::plugin::{ParseContext, Parser};
+use crate::plugin::Parser;
 
 /// 解析器注册表
 ///
@@ -74,7 +74,7 @@ impl ParserRegistry {
     pub fn register(&mut self, parser: Box<dyn Parser>) {
         let parser: Arc<dyn Parser> = Arc::from(parser);
         // 为解析器支持的所有扩展名注册
-        for ext in parser.extensions() {
+        for ext in parser.supported_extensions() {
             // 转换为小写，确保查找时不区分大小写
             let ext_lower = ext.to_lowercase();
             self.by_extension.insert(ext_lower, Arc::clone(&parser));
@@ -139,7 +139,7 @@ impl ParserRegistry {
     /// let mut ctx = ParseContext::new();
     /// let blocks = registry.parse(Path::new("test.md"), &mut ctx)?;
     /// ```
-    pub fn parse(&self, path: &Path, ctx: &mut ParseContext) -> Result<Vec<Block>, ParseError> {
+    pub fn parse(&self, source: &str, path: &Path) -> Result<Vec<Box<dyn Block>>, ParseError> {
         // 查找解析器
         let parser = self.find_by_path(path).ok_or_else(|| {
             let ext = path
@@ -150,7 +150,7 @@ impl ParserRegistry {
         })?;
 
         // 调用解析器
-        parser.parse(path, ctx)
+        parser.parse(source, path)
     }
 
     /// 获取已注册的扩展名列表
@@ -198,11 +198,15 @@ mod tests {
     }
 
     impl Parser for MockParser {
-        fn extensions(&self) -> &[&str] {
+        fn name(&self) -> &str {
+            "MockParser"
+        }
+
+        fn supported_extensions(&self) -> &[&str] {
             &self.extensions
         }
 
-        fn parse(&self, _path: &Path, _ctx: &mut ParseContext) -> Result<Vec<Block>, ParseError> {
+        fn parse(&self, _source: &str, _path: &Path) -> Result<Vec<Box<dyn Block>>, ParseError> {
             Ok(vec![])
         }
     }
@@ -253,10 +257,8 @@ mod tests {
     #[test]
     fn test_parser_registry_parse_no_parser() {
         let registry = ParserRegistry::new();
-        let mut resolve_fn = |_path: &Path| -> Result<Vec<Block>, ParseError> { Ok(vec![]) };
-        let mut ctx = ParseContext::new(Path::new("test.unknown"), Path::new("."), &mut resolve_fn);
 
-        let result = registry.parse(Path::new("test.unknown"), &mut ctx);
+        let result = registry.parse("", Path::new("test.unknown"));
         assert!(matches!(result, Err(ParseError::NoParser(_))));
     }
 

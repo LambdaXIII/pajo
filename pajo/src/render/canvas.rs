@@ -72,53 +72,73 @@ impl<'a> Canvas<'a> {
             for block in document.blocks() {
                 let mut ctx = RenderContext::new(
                     ui,
-                    block.id.clone(),
+                    block.id(),
                     document,
                     theme,
                 );
-                builtin.render(block, &mut ctx);
+                builtin.render(block.as_ref(), &mut ctx);
             }
 
             ui.add_space(48.0);
         });
     }
 
-    /// 渲染行内内容
+    /// 渲染行内内容列表
+    ///
+    /// # 参数
+    /// - `inlines`: 行内内容列表
+    /// - `_theme`: 当前主题
+    pub fn render_inlines(&mut self, inlines: &[Inline], _theme: &Theme) {
+        for inline in inlines {
+            self.render_inline(inline, _theme);
+        }
+    }
+
+    /// 渲染单个行内内容
     ///
     /// # 参数
     /// - `inline`: 行内内容
     /// - `_theme`: 当前主题
-    pub fn render_inline(&mut self, inline: &Inline, _theme: &Theme) {
-        // 行内内容渲染实现
-        for span in &inline.spans {
-            match span {
-                pajo_core::model::Span::Text(text) => {
-                    self.ui.label(text);
+    fn render_inline(&mut self, inline: &Inline, _theme: &Theme) {
+        match inline {
+            Inline::Text { content, .. } => {
+                self.ui.label(content);
+            }
+            Inline::Strong(inlines) => {
+                // 粗体文本
+                let text = Inline::extract_plain_text(inlines);
+                self.ui.label(egui::RichText::new(text).strong());
+            }
+            Inline::Emphasis(inlines) => {
+                // 斜体文本
+                let text = Inline::extract_plain_text(inlines);
+                self.ui.label(egui::RichText::new(text).italics());
+            }
+            Inline::Code(code) => {
+                self.ui.code(code);
+            }
+            Inline::Link { text, target } => {
+                if self.ui.link(text).clicked() {
+                    // 处理链接点击
+                    let _ = target;
                 }
-                pajo_core::model::Span::Emphasis(inner_inline) => {
-                    // Emphasis contains an Inline, render it recursively
-                    let text = inner_inline.as_plain_text();
-                    self.ui.label(format!("*{text}*"));
-                }
-                pajo_core::model::Span::Strong(inner_inline) => {
-                    // Strong contains an Inline, render it recursively
-                    let text = inner_inline.as_plain_text();
-                    self.ui.label(format!("**{text}**"));
-                }
-                pajo_core::model::Span::Code(code) => {
-                    self.ui.code(code);
-                }
-                pajo_core::model::Span::Link { text, target: _ } => {
-                    if self.ui.link(text).clicked() {
-                        // 处理链接点击
-                    }
-                }
-                pajo_core::model::Span::Image { alt, source } => {
-                    self.ui.label(format!("![{alt}]({source:?})"));
-                }
-                pajo_core::model::Span::AttachmentRef { text, attachment: _ } => {
-                    self.ui.label(format!("📎 Attachment({text})"));
-                }
+            }
+            Inline::Image { alt, source } => {
+                self.ui.label(format!("![{alt}]({source})"));
+            }
+            Inline::Emoji(emoji) => {
+                self.ui.label(emoji);
+            }
+            Inline::LineBreak => {
+                self.ui.label("");
+            }
+            Inline::Strikethrough(inlines) => {
+                let text = Inline::extract_plain_text(inlines);
+                self.ui.label(egui::RichText::new(text).strikethrough());
+            }
+            Inline::SoftBreak => {
+                // 软换行，添加空格
+                self.ui.label(" ");
             }
         }
     }

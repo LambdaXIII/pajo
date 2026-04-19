@@ -2,7 +2,7 @@
 //!
 //! 本模块实现表格块（Table）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -45,98 +45,84 @@ impl Default for TableRenderer {
 }
 
 impl TableRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Table { headers, rows } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-
-            egui::Frame::none()
-                .rounding(Self::ROUNDING)
-                .show(ctx.egui_ui(), |ui| {
-                    egui::Grid::new(format!("table_{}", block.id))
-                        .num_columns(headers.len())
-                        .spacing(egui::vec2(Self::CELL_PADDING, Self::CELL_PADDING))
-                        .min_col_width(60.0)
-                        .show(ui, |ui| {
-                            for header in headers {
-                                egui::Frame::none()
-                                    .fill(theme.colors.surface)
-                                    .inner_margin(egui::vec2(Self::CELL_PADDING, Self::CELL_PADDING * 0.5))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            egui::RichText::new(header.as_plain_text())
-                                                .strong()
-                                                .color(theme.colors.text_primary),
-                                        );
-                                    });
-                            }
-                            ui.end_row();
-
-                            for row in rows {
-                                for cell in row {
-                                    egui::Frame::none()
-                                        .inner_margin(egui::vec2(Self::CELL_PADDING, Self::CELL_PADDING * 0.5))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                egui::RichText::new(cell.as_plain_text())
-                                                    .color(theme.colors.text_primary),
-                                            );
-                                        });
-                                }
-                                ui.end_row();
-                            }
-                        });
-                });
-
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染表格块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 TableBlock 类型实现后，通过 as_any() downcast 获取 headers 和 rows
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "table" {
+            return RenderResult::UseDefault;
         }
+
+        // TODO: 当 TableBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let table_block = block.as_any().downcast_ref::<TableBlock>().unwrap();
+        // let headers = table_block.headers();
+        // let rows = table_block.rows();
+
+        let theme = ctx.concrete_theme().clone();
+
+        egui::Frame::none()
+            .rounding(Self::ROUNDING)
+            .show(ctx.egui_ui(), |ui| {
+                ui.label(
+                    egui::RichText::new("[Table placeholder]")
+                        .color(theme.colors.text_secondary),
+                );
+
+                // TODO: 渲染实际表格内容
+                // egui::Grid::new(format!("table_{}", block.id()))
+                //     .num_columns(headers.len())
+                //     .spacing(egui::vec2(Self::CELL_PADDING, Self::CELL_PADDING))
+                //     .min_col_width(60.0)
+                //     .show(ui, |ui| {
+                //         // 渲染表头和数据行...
+                //     });
+            });
+
+        ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Table { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "table"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_table_renderer_new() {
         let renderer = TableRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::table(
-                vec![Inline::text("Header")],
-                vec![vec![Inline::text("Cell")]]
-            ),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("table"));
     }
 
     #[test]
     fn test_table_renderer_supports() {
         let renderer = TableRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持表格块
-        let table_block = Block::new(
-            BlockKind::table(
-                vec![Inline::text("Header")],
-                vec![vec![Inline::text("Cell")]],
-            ),
-            source.clone(),
-        );
-        assert!(renderer.supports(&table_block));
+        assert!(renderer.supports("table"));
 
         // 不支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source,
-        );
-        assert!(!renderer.supports(&paragraph_block));
+        assert!(!renderer.supports("paragraph"));
+        assert!(!renderer.supports("heading"));
     }
 }

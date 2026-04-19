@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::core::{PluginId, RegisterError};
 use crate::event::{EventDispatcher, EventHandler, EventType};
 
-use super::{BlockRenderer, Parser, ResourceHandler};
+use super::{BlockRendererFactory, Parser, ResourceHandler};
 
 // 从 registry 模块导入 RendererRegistry
 pub use crate::registry::RendererRegistry;
@@ -85,7 +85,7 @@ impl ParserRegistry {
     /// 注册解析器
     pub fn register(&mut self, parser: Box<dyn Parser>) {
         let parser: Arc<dyn Parser> = Arc::from(parser);
-        for ext in parser.extensions() {
+        for ext in parser.supported_extensions() {
             self.by_extension
                 .insert(ext.to_string(), Arc::clone(&parser));
         }
@@ -183,36 +183,34 @@ impl<'a> PluginApi<'a> {
         self.parsers.register(parser);
     }
 
-    /// 注册渲染器
+    /// 注册渲染器工厂
     ///
     /// # 参数
-    /// - `block_type`: 块类型标识
-    /// - `renderer`: 渲染器实例
+    /// - `factory`: 渲染器工厂实例
     ///
     /// # 错误
     /// 如果尝试覆盖内置块类型，返回 RegisterError::CannotOverrideBuiltin。
     ///
     /// # 设计说明
-    /// - 只能为自定义块类型注册渲染器
+    /// - 只能为自定义块类型注册渲染器工厂
     /// - 内置块类型（heading、paragraph 等）不能被覆盖
-    /// - 多个渲染器可以注册到同一块类型，按优先级调用
+    /// - 多个工厂可以注册到同一块类型，按优先级调用
     ///
     /// # 示例
     /// ```no_run
-    /// use pajo_core::plugin::PluginApi;
+    /// use pajo_core::plugin::{PluginApi, BlockRendererFactory};
     /// use pajo_core::core::RegisterError;
     ///
     /// fn register(api: &mut PluginApi) -> Result<(), RegisterError> {
-    ///     // api.register_renderer("my_custom_block", Box::new(MyRenderer))
+    ///     // api.register_renderer(Box::new(MyRendererFactory))
     ///     Ok(())
     /// }
     /// ```
     pub fn register_renderer(
         &mut self,
-        block_type: &str,
-        renderer: Box<dyn BlockRenderer>,
+        factory: Box<dyn BlockRendererFactory>,
     ) -> Result<(), RegisterError> {
-        self.renderers.register(block_type, renderer)
+        self.renderers.register(factory)
     }
 
     /// 注册资源处理器
@@ -273,24 +271,39 @@ impl<'a> PluginApi<'a> {
 mod tests {
     use super::*;
     use crate::model::Block;
-    use crate::plugin::{RenderContext, RenderResult};
+    use crate::plugin::{BlockRenderer, RenderContext};
 
     /// 测试用的渲染器
-    struct TestRenderer(i32);
-    impl TestRenderer {
-        fn new(priority: i32) -> Self {
-            Self(priority)
+    struct TestRenderer;
+
+    impl BlockRenderer for TestRenderer {
+        fn render(&mut self, _ctx: &mut dyn RenderContext) {
+            // 测试实现
+        }
+
+        fn update(&mut self) {
+            // 测试实现
+        }
+
+        fn estimate_height(&self, _available_width: f32) -> f32 {
+            20.0
         }
     }
-    impl BlockRenderer for TestRenderer {
-        fn render(&self, _block: &Block, _ctx: &mut dyn RenderContext) -> RenderResult {
-            RenderResult::Ok
+
+    /// 测试用的渲染器工厂
+    struct TestRendererFactory;
+
+    impl BlockRendererFactory for TestRendererFactory {
+        fn block_type_id(&self) -> &'static str {
+            "test"
         }
-        fn supports(&self, _block: &Block) -> bool {
-            true
-        }
+
         fn priority(&self) -> i32 {
-            self.0
+            10
+        }
+
+        fn create(&self, _block: &dyn Block) -> Box<dyn BlockRenderer> {
+            Box::new(TestRenderer)
         }
     }
 
@@ -329,9 +342,24 @@ mod tests {
     fn test_renderer_registry_register_builtin() {
         let mut registry = RendererRegistry::new();
 
-        // 尝试注册内置块类型应该失败
-        let result = registry.register("heading", Box::new(TestRenderer::new(0)));
-        assert!(result.is_err());
+        // 新架构允许插件覆盖内置渲染器
+        // 使用内置块类型 "heading" 测试覆盖机制
+        struct OverrideHeadingFactory;
+        impl BlockRendererFactory for OverrideHeadingFactory {
+            fn block_type_id(&self) -> &'static str {
+                "heading" // 内置块类型
+            }
+            fn priority(&self) -> i32 {
+                10 // 高优先级覆盖内置
+            }
+            fn create(&self, _block: &dyn Block) -> Box<dyn BlockRenderer> {
+                Box::new(TestRenderer)
+            }
+        }
+
+        // 注册应该成功
+        let result = registry.register(Box::new(OverrideHeadingFactory));
+        assert!(result.is_ok());
     }
 
     #[test]

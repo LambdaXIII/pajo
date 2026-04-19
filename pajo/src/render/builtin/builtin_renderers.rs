@@ -7,7 +7,7 @@
 //! - 所有内置块类型都有对应的渲染器
 //! - 渲染器按优先级排序
 
-use pajo_core::model::{Block, BlockKind};
+use pajo_core::model::Block;
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -87,19 +87,19 @@ impl BuiltinRenderers {
     ///
     /// # 返回值
     /// 返回渲染结果
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        match &block.kind {
-            BlockKind::Heading { .. } => self.heading.render(block, ctx),
-            BlockKind::Paragraph { .. } => self.paragraph.render(block, ctx),
-            BlockKind::Code { .. } => self.code.render(block, ctx),
-            BlockKind::Quote { .. } => self.quote.render(block, ctx),
-            BlockKind::ListItem { .. } => self.list.render(block, ctx),
-            BlockKind::Image { .. } => self.image.render(block, ctx),
-            BlockKind::Table { .. } => self.table.render(block, ctx),
-            BlockKind::Divider => self.divider.render(block, ctx),
-            BlockKind::Collapsible { .. } => self.collapsible.render(block, ctx),
-            BlockKind::Attachment { .. } => self.attachment.render(block, ctx),
-            BlockKind::Custom { .. } => {
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        match block.block_type_id() {
+            "heading" => self.heading.render(block, ctx),
+            "paragraph" => self.paragraph.render(block, ctx),
+            "code" => self.code.render(block, ctx),
+            "quote" => self.quote.render(block, ctx),
+            "list_item" => self.list.render(block, ctx),
+            "image" => self.image.render(block, ctx),
+            "table" => self.table.render(block, ctx),
+            "divider" => self.divider.render(block, ctx),
+            "collapsible" => self.collapsible.render(block, ctx),
+            "attachment" => self.attachment.render(block, ctx),
+            _ => {
                 // 自定义块由插件渲染器处理
                 RenderResult::UseDefault
             }
@@ -113,8 +113,11 @@ impl BuiltinRenderers {
     ///
     /// # 返回值
     /// 如果是内置块类型，返回 `true`
-    pub fn is_builtin(&self, block: &Block) -> bool {
-        !matches!(block.kind, BlockKind::Custom { .. })
+    pub fn is_builtin(&self, block: &dyn Block) -> bool {
+        matches!(block.block_type_id(),
+            "heading" | "paragraph" | "code" | "quote" | "list_item" |
+            "image" | "table" | "divider" | "collapsible" | "attachment"
+        )
     }
 
     /// 获取标题渲染器
@@ -177,16 +180,70 @@ impl Default for BuiltinRenderers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
+    use pajo_core::core::BlockId;
+    use pajo_core::model::{Block, SourceInfo};
+    use std::any::Any;
+
+    /// 测试用的简单块实现
+    struct TestBlock {
+        id: BlockId,
+        source: SourceInfo,
+        type_id: &'static str,
+    }
+
+    impl TestBlock {
+        fn new(source: SourceInfo, type_id: &'static str) -> Self {
+            Self {
+                id: BlockId::new(),
+                source,
+                type_id,
+            }
+        }
+    }
+
+    impl Block for TestBlock {
+        fn id(&self) -> BlockId {
+            self.id.clone()
+        }
+
+        fn heading_level(&self) -> Option<u8> {
+            None
+        }
+
+        fn block_type_id(&self) -> &'static str {
+            self.type_id
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn source(&self) -> &SourceInfo {
+            &self.source
+        }
+
+        fn clone_box(&self) -> Box<dyn Block> {
+            Box::new(TestBlock {
+                id: self.id.clone(),
+                source: self.source.clone(),
+                type_id: self.type_id,
+            })
+        }
+
+        fn fmt_debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TestBlock")
+                .field("id", &self.id)
+                .field("source", &self.source)
+                .field("type_id", &self.type_id)
+                .finish()
+        }
+    }
 
     #[test]
     fn test_builtin_renderers_new() {
         let renderers = BuiltinRenderers::new();
         // 验证所有渲染器都已初始化
-        assert!(renderers.heading().supports(&Block::new(
-            BlockKind::h1(Inline::text("Test")),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderers.heading().supports("heading"));
     }
 
     #[test]
@@ -195,29 +252,20 @@ mod tests {
         let source = SourceInfo::core("test.md", 1..2);
 
         // 内置块类型
-        let heading_block = Block::new(BlockKind::h1(Inline::text("Title")), source.clone());
+        let heading_block = TestBlock::new(source.clone(), "heading");
         assert!(renderers.is_builtin(&heading_block));
 
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source.clone(),
-        );
+        let paragraph_block = TestBlock::new(source.clone(), "paragraph");
         assert!(renderers.is_builtin(&paragraph_block));
 
         // 自定义块类型
-        let custom_block = Block::new(
-            BlockKind::custom("custom_type", serde_json::json!({})),
-            source,
-        );
+        let custom_block = TestBlock::new(source, "custom_type");
         assert!(!renderers.is_builtin(&custom_block));
     }
 
     #[test]
     fn test_builtin_renderers_default() {
         let renderers = BuiltinRenderers::default();
-        assert!(renderers.heading().supports(&Block::new(
-            BlockKind::h1(Inline::text("Test")),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderers.heading().supports("heading"));
     }
 }

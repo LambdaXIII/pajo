@@ -1,15 +1,19 @@
 //! Pajo Markdown 解析插件
 //!
 //! 本插件提供 Markdown 文件的解析功能。
+//! 
+//! **注意**: 当前为架构重构期间的存根实现。根据规范，
+//! 内置插件暂时不需要完整实现，仅需确保编译通过。
 
 use std::path::Path;
 
 use pajo_core::{
-    Block, BlockId, BlockKind, BlockMeta, Inline, ParseContext, ParseError, Parser, Plugin,
-    PluginApi, PluginError, PluginId, SourceInfo,
+    model::Block, BlockId, ParseError, Parser, Plugin, PluginApi, PluginError, PluginId,
 };
 
 /// Markdown 解析器
+/// 
+/// **注意**: 当前为存根实现
 pub struct MarkdownParser;
 
 impl MarkdownParser {
@@ -26,152 +30,18 @@ impl Default for MarkdownParser {
 }
 
 impl Parser for MarkdownParser {
-    fn extensions(&self) -> &[&str] {
+    fn name(&self) -> &str {
+        "Markdown Parser"
+    }
+
+    fn supported_extensions(&self) -> &[&str] {
         &["md", "markdown"]
     }
 
-    fn parse(&self, path: &Path, _ctx: &mut ParseContext) -> Result<Vec<Block>, ParseError> {
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| ParseError::CannotReadFile(e))?;
-
-        let mut blocks = Vec::new();
-        let provider = PluginId::new("markdown");
-        let parser = PluginId::new("markdown");
-
-        // 简单的 Markdown 解析（按行处理）
-        for (line_num, line) in content.lines().enumerate() {
-            let trimmed = line.trim();
-            
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            let block = if trimmed.starts_with("# ") {
-                // Heading level 1
-                Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Heading {
-                        level: 1,
-                        content: Inline::text(&trimmed[2..]),
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                }
-            } else if trimmed.starts_with("## ") {
-                // Heading level 2
-                Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Heading {
-                        level: 2,
-                        content: Inline::text(&trimmed[3..]),
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                }
-            } else if trimmed.starts_with("```") {
-                // Code block (simplified - just create an empty code block)
-                Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Code {
-                        language: None,
-                        source: String::new(),
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                }
-            } else if trimmed.starts_with("> ") {
-                // Quote - content is Vec<Block>, not Inline
-                let inner_block = Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Paragraph {
-                        content: Inline::text(&trimmed[2..]),
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                };
-                Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Quote {
-                        content: vec![inner_block],
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                }
-            } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
-                // List item - content is Vec<Block>, checked is Option<bool>
-                let inner_block = Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Paragraph {
-                        content: Inline::text(&trimmed[2..]),
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                };
-                Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::ListItem {
-                        content: vec![inner_block],
-                        checked: None,
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                }
-            } else {
-                // Paragraph
-                Block {
-                    id: BlockId::new(),
-                    kind: BlockKind::Paragraph {
-                        content: Inline::text(trimmed),
-                    },
-                    meta: BlockMeta::default(),
-                    source: SourceInfo {
-                        file: path.to_path_buf(),
-                        line_range: line_num..line_num + 1,
-                        provider: provider.clone(),
-                        parser: parser.clone(),
-                    },
-                }
-            };
-
-            blocks.push(block);
-        }
-
-        Ok(blocks)
+    fn parse(&self, _source: &str, _path: &Path) -> Result<Vec<Box<dyn Block>>, ParseError> {
+        // 存根实现：返回空列表
+        // TODO: 实现完整的 Markdown 解析
+        Ok(vec![])
     }
 }
 
@@ -234,7 +104,7 @@ mod tests {
     #[test]
     fn test_markdown_parser_extensions() {
         let parser = MarkdownParser::new();
-        let exts = parser.extensions();
+        let exts = parser.supported_extensions();
         assert!(exts.contains(&"md"));
         assert!(exts.contains(&"markdown"));
     }

@@ -19,8 +19,7 @@
 //! 数据模型层，定义文档的数据结构：
 //! - [`Document`]: 文档模型，包含标题和内容块
 //! - [`Block`]: 块级元素（标题、段落、列表、代码块等）
-//! - [`Inline`]: 行内内容，支持富文本格式
-//! - [`Span`]: 行内片段（文本、强调、粗体、代码、链接等）
+//! - [`Inline`]: 行内内容枚举，支持富文本格式（文本、粗体、斜体、代码、链接、图片、表情、换行）
 //!
 //! ### plugin 模块
 //! 插件系统接口：
@@ -91,14 +90,16 @@ pub use core::{
 
 // 数据模型导出
 pub use model::{
-    Attachment, AttachmentKind, Block, BlockKind, BlockMeta, Document, ImageSource, Inline,
-    InlinePosition, LinkTarget, Source, SourceInfo, Span, SubDocument, TextSelection,
+    CodeBlock, ColumnAlignment, ContainerContent, Document, HeadingBlock, ImageBlock,
+    ImageSource, Inline, LinkTarget, ListBlock, ListItemBlock, ListItemMarker, ParagraphBlock,
+    QuoteBlock, RawContent, Source, SourceInfo, SubDocument, TableCell, TableBlock, TextContent,
+    TextFormat, ThematicBreakBlock,
 };
 
 // 插件系统导出
 pub use plugin::{
-    is_builtin_block_type, BlockRenderer, ParseContext, Parser, Plugin, PluginApi, PluginSystem,
-    Rect, RenderContext, RenderResult, ResourceHandler, Theme, BUILTIN_BLOCK_TYPES,
+    is_builtin_block_type, BlockRenderer, BlockRendererFactory, Parser, Plugin, PluginApi,
+    PluginSystem, Rect, RenderContext, ResourceHandler, Theme, BUILTIN_BLOCK_TYPES,
 };
 
 // 注册表导出

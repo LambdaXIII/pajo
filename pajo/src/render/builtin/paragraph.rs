@@ -2,7 +2,7 @@
 //!
 //! 本模块实现段落块（Paragraph）的渲染逻辑。
 
-use pajo_core::model::{Block, BlockKind, Inline, Span, LinkTarget};
+use pajo_core::model::{Block, Inline};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -33,60 +33,48 @@ impl ParagraphRenderer {
         Self
     }
 
-    /// 渲染行内内容
+    /// 渲染行内内容列表
+    ///
+    /// # 参数
+    /// - `inlines`: 行内内容列表
+    /// - `ui`: egui UI 上下文
+    /// - `theme`: 当前主题
+    fn render_inlines(&self, inlines: &[Inline], ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+        for inline in inlines {
+            self.render_inline(inline, ui, theme);
+        }
+    }
+
+    /// 渲染单个行内内容
     ///
     /// # 参数
     /// - `inline`: 行内内容
     /// - `ui`: egui UI 上下文
     /// - `theme`: 当前主题
     fn render_inline(&self, inline: &Inline, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-        for span in &inline.spans {
-            self.render_span(span, ui, theme);
-        }
-    }
-
-    /// 渲染单个行内片段
-    ///
-    /// # 参数
-    /// - `span`: 行内片段
-    /// - `ui`: egui UI 上下文
-    /// - `theme`: 当前主题
-    fn render_span(&self, span: &Span, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-        match span {
-            Span::Text(text) => {
-                ui.label(egui::RichText::new(text).color(theme.colors.text_primary));
+        match inline {
+            Inline::Text { content, .. } => {
+                ui.label(egui::RichText::new(content).color(theme.colors.text_primary));
             }
-            Span::Emphasis(inner) => {
-                // 斜体文本
-                for inner_span in &inner.spans {
-                    if let Span::Text(text) = inner_span {
-                        ui.label(
-                            egui::RichText::new(text)
-                                .italics()
-                                .color(theme.colors.text_primary),
-                        );
-                    } else {
-                        // 递归处理嵌套格式
-                        self.render_span(inner_span, ui, theme);
-                    }
-                }
-            }
-            Span::Strong(inner) => {
+            Inline::Strong(inlines) => {
                 // 粗体文本
-                for inner_span in &inner.spans {
-                    if let Span::Text(text) = inner_span {
-                        ui.label(
-                            egui::RichText::new(text)
-                                .strong()
-                                .color(theme.colors.text_primary),
-                        );
-                    } else {
-                        // 递归处理嵌套格式
-                        self.render_span(inner_span, ui, theme);
-                    }
-                }
+                let text = Inline::extract_plain_text(inlines);
+                ui.label(
+                    egui::RichText::new(text)
+                        .strong()
+                        .color(theme.colors.text_primary),
+                );
             }
-            Span::Code(code) => {
+            Inline::Emphasis(inlines) => {
+                // 斜体文本
+                let text = Inline::extract_plain_text(inlines);
+                ui.label(
+                    egui::RichText::new(text)
+                        .italics()
+                        .color(theme.colors.text_primary),
+                );
+            }
+            Inline::Code(code) => {
                 // 行内代码
                 ui.label(
                     egui::RichText::new(code)
@@ -95,37 +83,39 @@ impl ParagraphRenderer {
                         .background_color(theme.colors.code_background),
                 );
             }
-            Span::Link { text, target } => {
+            Inline::Link { text, target } => {
                 // 链接
-                let url = match target {
-                    LinkTarget::External(url) => url.clone(),
-                    LinkTarget::Internal(block_id) => {
-                        format!("internal:{}", block_id)
-                    }
-                    LinkTarget::File(path) => {
-                        format!("file:{}", path.display())
-                    }
-                };
-                ui.hyperlink_to(
+                let response = ui.hyperlink_to(
                     egui::RichText::new(text).color(theme.colors.link),
-                    url,
+                    target,
                 );
+                let _ = response;
             }
-            Span::Image { source, alt } => {
+            Inline::Image { alt, source } => {
                 // 行内图片（简化处理，显示占位符）
-                let _ = source;
                 ui.label(
                     egui::RichText::new(format!("[图片: {}]", alt))
                         .color(theme.colors.text_secondary),
                 );
+                let _ = source;
             }
-            Span::AttachmentRef { text, attachment } => {
-                // 附件引用
-                let _ = attachment;
+            Inline::Emoji(emoji) => {
+                ui.label(emoji);
+            }
+            Inline::LineBreak => {
+                ui.label("");
+            }
+            Inline::Strikethrough(inlines) => {
+                let text = Inline::extract_plain_text(inlines);
                 ui.label(
-                    egui::RichText::new(format!("[附件: {}]", text))
-                        .color(theme.colors.link),
+                    egui::RichText::new(text)
+                        .strikethrough()
+                        .color(theme.colors.text_primary),
                 );
+            }
+            Inline::SoftBreak => {
+                // 软换行，添加空格
+                ui.label(" ");
             }
         }
     }
@@ -138,57 +128,75 @@ impl Default for ParagraphRenderer {
 }
 
 impl ParagraphRenderer {
-    pub fn render(&self, block: &Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
-        if let BlockKind::Paragraph { content } = &block.kind {
-            let theme = ctx.concrete_theme().clone();
-
-            egui::ScrollArea::horizontal()
-                .id_salt(format!("paragraph_{}", block.id))
-                .show(ctx.egui_ui(), |ui| {
-                    self.render_inline(content, ui, &theme);
-                });
-
-            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
-
-            RenderResult::Ok
-        } else {
-            RenderResult::UseDefault
+    /// 渲染段落块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    ///
+    /// # TODO
+    /// 需要具体的 ParagraphBlock 类型实现后，通过 as_any() downcast 获取 content
+    pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        // 验证块类型
+        if block.block_type_id() != "paragraph" {
+            return RenderResult::UseDefault;
         }
+
+        // TODO: 当 ParagraphBlock 类型实现后，使用 as_any() downcast 获取具体内容
+        // let paragraph_block = block.as_any().downcast_ref::<ParagraphBlock>().unwrap();
+        // let content = paragraph_block.content();
+
+        // 临时实现：显示占位符
+        let theme = ctx.concrete_theme().clone();
+
+        egui::ScrollArea::horizontal()
+            .id_salt(format!("paragraph_{}", block.id()))
+            .show(ctx.egui_ui(), |ui| {
+                ui.label(
+                    egui::RichText::new("[Paragraph content]")
+                        .color(theme.colors.text_primary),
+                );
+            });
+
+        ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+
+        RenderResult::Ok
     }
 
-    pub fn supports(&self, block: &Block) -> bool {
-        matches!(block.kind, BlockKind::Paragraph { .. })
+    /// 检查是否支持指定的块类型
+    ///
+    /// # 参数
+    /// - `block_type_id`: 块类型标识
+    ///
+    /// # 返回值
+    /// 如果支持该块类型，返回 `true`
+    pub fn supports(&self, block_type_id: &str) -> bool {
+        block_type_id == "paragraph"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pajo_core::{Inline, SourceInfo};
 
     #[test]
     fn test_paragraph_renderer_new() {
         let renderer = ParagraphRenderer::new();
-        assert!(renderer.supports(&Block::new(
-            BlockKind::paragraph(Inline::text("Test")),
-            SourceInfo::core("test.md", 1..2)
-        )));
+        assert!(renderer.supports("paragraph"));
     }
 
     #[test]
     fn test_paragraph_renderer_supports() {
         let renderer = ParagraphRenderer::new();
-        let source = SourceInfo::core("test.md", 1..2);
 
         // 支持段落块
-        let paragraph_block = Block::new(
-            BlockKind::paragraph(Inline::text("Content")),
-            source.clone(),
-        );
-        assert!(renderer.supports(&paragraph_block));
+        assert!(renderer.supports("paragraph"));
 
         // 不支持标题块
-        let heading_block = Block::new(BlockKind::h1(Inline::text("Title")), source);
-        assert!(!renderer.supports(&heading_block));
+        assert!(!renderer.supports("heading"));
+        assert!(!renderer.supports("code"));
     }
 }

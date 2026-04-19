@@ -34,6 +34,7 @@
 //! - [`PluginApi`]: 插件 API，提供插件访问核心系统能力的接口
 //! - [`Parser`]: 解析器 trait，用于解析特定格式的文件
 //! - [`BlockRenderer`]: 块渲染器 trait，用于渲染自定义块
+//! - [`BlockRendererFactory`]: 块渲染器工厂 trait，用于创建渲染器实例
 //! - [`ResourceHandler`]: 资源处理器 trait，用于处理特定类型的资源
 //!
 //! # 使用示例
@@ -97,7 +98,7 @@
 //!
 //! ## 实现解析器
 //! ```no_run
-//! use pajo_core::plugin::{Parser, ParseContext};
+//! use pajo_core::plugin::Parser;
 //! use pajo_core::core::ParseError;
 //! use pajo_core::model::Block;
 //! use std::path::Path;
@@ -105,11 +106,15 @@
 //! struct MarkdownParser;
 //!
 //! impl Parser for MarkdownParser {
-//!     fn extensions(&self) -> &[&str] {
+//!     fn name(&self) -> &str {
+//!         "markdown"
+//!     }
+//!
+//!     fn supported_extensions(&self) -> &[&str] {
 //!         &["md", "markdown"]
 //!     }
 //!
-//!     fn parse(&self, path: &Path, ctx: &mut ParseContext) -> Result<Vec<Block>, ParseError> {
+//!     fn parse(&self, source: &str, path: &Path) -> Result<Vec<Box<dyn Block>>, ParseError> {
 //!         // 解析逻辑...
 //!         Ok(vec![])
 //!     }
@@ -118,22 +123,36 @@
 //!
 //! ## 实现渲染器
 //! ```no_run
-//! use pajo_core::plugin::{BlockRenderer, RenderContext, RenderResult};
+//! use pajo_core::plugin::{BlockRenderer, BlockRendererFactory, RenderContext};
 //! use pajo_core::model::Block;
 //!
-//! struct CustomBlockRenderer;
+//! struct CustomRendererFactory;
 //!
-//! impl BlockRenderer for CustomBlockRenderer {
-//!     fn render(&self, block: &Block, ctx: &mut dyn RenderContext) -> RenderResult {
-//!         // 渲染逻辑...
-//!         RenderResult::ok()
+//! impl BlockRendererFactory for CustomRendererFactory {
+//!     fn block_type_id(&self) -> &'static str {
+//!         "my_custom_type"
 //!     }
 //!
-//!     fn supports(&self, block: &Block) -> bool {
-//!         matches!(
-//!             &block.kind,
-//!             pajo_core::model::BlockKind::Custom { block_type, .. } if block_type == "my_custom_type"
-//!         )
+//!     fn priority(&self) -> i32 {
+//!         10
+//!     }
+//!
+//!     fn create(&self, _block: &dyn Block) -> Box<dyn BlockRenderer> {
+//!         Box::new(CustomRenderer)
+//!     }
+//! }
+//!
+//! struct CustomRenderer;
+//!
+//! impl BlockRenderer for CustomRenderer {
+//!     fn render(&mut self, ctx: &mut dyn RenderContext) {
+//!         ctx.label("Custom Block Content");
+//!     }
+//!
+//!     fn update(&mut self) {}
+//!
+//!     fn estimate_height(&self, _available_width: f32) -> f32 {
+//!         20.0
 //!     }
 //! }
 //! ```
@@ -164,11 +183,11 @@ mod system;
 
 // 公开导出
 pub use api::{ParserRegistry, PluginApi, RendererRegistry};
-pub use parser::{ParseContext, Parser};
+pub use parser::Parser;
 pub use plugin::Plugin;
 pub use renderer::{
-    is_builtin_block_type, BlockRenderer, Rect, RenderContext, RenderResult, Theme,
-    BUILTIN_BLOCK_TYPES,
+    is_builtin_block_type, BlockRenderer, BlockRendererFactory, Rect, RenderContext, RenderResult,
+    Style, Theme, BUILTIN_BLOCK_TYPES,
 };
 pub use resource_handler::{ResourceHandler, ResourceHandlerRegistry};
 pub use system::PluginSystem;
