@@ -7,12 +7,14 @@
 //! - 注册解析器
 //! - 注册渲染器
 //! - 注册资源处理器
+//! - 注册文件格式
 //! - 订阅事件
 
 use std::sync::Arc;
 
 use crate::core::{PluginId, RegisterError};
 use crate::event::{EventDispatcher, EventHandler, EventType};
+use crate::registry::FileFormatRegistry;
 
 use super::{BlockRendererFactory, Parser, ResourceHandler};
 
@@ -28,6 +30,7 @@ pub use crate::registry::RendererRegistry;
 /// - `register_parser`: 注册解析器
 /// - `register_renderer`: 注册渲染器（只允许自定义类型）
 /// - `register_handler`: 注册资源处理器
+/// - `register_file_format`: 注册文件格式
 /// - `subscribe`: 订阅事件
 ///
 /// # 使用示例
@@ -44,6 +47,9 @@ pub use crate::registry::RendererRegistry;
 ///
 ///     // 注册资源处理器
 ///     // api.register_handler(Box::new(MyHandler));
+///
+///     // 注册文件格式
+///     // api.register_file_format("Markdown Document", &["md"], Some("text/markdown"));
 ///
 ///     // 订阅事件
 ///     // api.subscribe(EventType::BlockClick, Box::new(MyEventHandler));
@@ -66,6 +72,9 @@ pub struct PluginApi<'a> {
 
     /// 事件分发器
     events: &'a mut EventDispatcher,
+
+    /// 文件格式注册表
+    file_formats: &'a mut FileFormatRegistry,
 }
 
 /// 解析器注册表
@@ -125,18 +134,21 @@ impl<'a> PluginApi<'a> {
     /// - `renderers`: 渲染器注册表
     /// - `handlers`: 资源处理器注册表
     /// - `events`: 事件分发器
+    /// - `file_formats`: 文件格式注册表
     ///
     /// # 示例
     /// ```no_run
     /// use pajo_core::plugin::PluginApi;
     /// use pajo_core::core::PluginId;
     /// use pajo_core::event::EventDispatcher;
+    /// use pajo_core::registry::FileFormatRegistry;
     ///
     /// let plugin_id = PluginId::new("my-plugin");
     /// let mut parsers = pajo_core::plugin::ParserRegistry::new();
     /// let mut renderers = pajo_core::plugin::RendererRegistry::new();
     /// let mut handlers = pajo_core::plugin::ResourceHandlerRegistry::new();
     /// let mut events = EventDispatcher::new();
+    /// let mut file_formats = FileFormatRegistry::new();
     ///
     /// let api = PluginApi::new(
     ///     plugin_id,
@@ -144,6 +156,7 @@ impl<'a> PluginApi<'a> {
     ///     &mut renderers,
     ///     &mut handlers,
     ///     &mut events,
+    ///     &mut file_formats,
     /// );
     /// ```
     pub fn new(
@@ -152,6 +165,7 @@ impl<'a> PluginApi<'a> {
         renderers: &'a mut RendererRegistry,
         handlers: &'a mut ResourceHandlerRegistry,
         events: &'a mut EventDispatcher,
+        file_formats: &'a mut FileFormatRegistry,
     ) -> Self {
         Self {
             plugin_id,
@@ -159,6 +173,7 @@ impl<'a> PluginApi<'a> {
             renderers,
             handlers,
             events,
+            file_formats,
         }
     }
 
@@ -234,6 +249,47 @@ impl<'a> PluginApi<'a> {
         self.handlers.register(handler);
     }
 
+    /// 注册文件格式
+    ///
+    /// # 参数
+    /// - `name`: 文件类型名称（用于显示）
+    /// - `extensions`: 支持的扩展名列表（不含点号）
+    /// - `mime_type`: MIME 类型（可选）
+    ///
+    /// # 设计说明
+    /// - 用于注册文件格式，支持文件对话框筛选和拖拽功能
+    /// - 插件应在 initialize 方法中调用此方法注册自己支持的文件格式
+    ///
+    /// # 示例
+    /// ```no_run
+    /// use pajo_core::plugin::PluginApi;
+    ///
+    /// fn register_formats(api: &mut PluginApi) {
+    ///     api.register_file_format(
+    ///         "Markdown Document",
+    ///         &["md", "markdown"],
+    ///         Some("text/markdown")
+    ///     );
+    /// }
+    /// ```
+    pub fn register_file_format(
+        &mut self,
+        name: &str,
+        extensions: &[&str],
+        mime_type: Option<&str>,
+    ) {
+        let format = crate::registry::FileFormat::new(
+            name.to_string(),
+            extensions.iter().map(|s| s.to_string()).collect(),
+            mime_type.map(|s| s.to_string()),
+        );
+        self.file_formats.register(format);
+    }
+
+    pub fn register_file_format_by_format(&mut self, format: crate::registry::FileFormat) {
+        self.file_formats.register(format);
+    }
+
     /// 订阅事件
     ///
     /// # 参数
@@ -250,7 +306,7 @@ impl<'a> PluginApi<'a> {
     /// use pajo_core::event::EventType;
     ///
     /// fn subscribe(api: &mut PluginApi) {
-    ///     // api.subscribe(EventType::BlockClick, Box::new(MyHandler));
+    ///     // api.subscribe(EventType::BlockClick, Box::new(MyEventHandler));
     /// }
     /// ```
     pub fn subscribe(&mut self, event_type: EventType, handler: Box<dyn EventHandler>) {

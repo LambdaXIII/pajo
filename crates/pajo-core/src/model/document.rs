@@ -24,8 +24,6 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
-
 use super::block::{Block, HeadingBlock};
 use super::inline::Inline;
 use super::TextContent;
@@ -252,7 +250,7 @@ impl Default for Document {
 /// # 变体说明
 /// - `Single`: 单文件来源
 /// - `Composite`: 多文件组合来源
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     /// 单文件来源
     Single {
@@ -346,7 +344,7 @@ impl Source {
 /// - `path`: 文件路径
 /// - `block_range`: 块索引范围
 /// - `parser`: 解析者插件
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubDocument {
     /// 文件路径
     pub path: PathBuf,

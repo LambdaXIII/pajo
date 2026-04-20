@@ -15,7 +15,7 @@ use uuid::Uuid;
 ///
 /// 每个 Block 都有一个全局唯一的 BlockId，使用 UUID v4 生成。
 /// 这保证了在多文件拼接场景下，所有块都有唯一标识。
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockId(pub Uuid);
 
 impl BlockId {
@@ -52,7 +52,7 @@ impl fmt::Display for BlockId {
 /// 文档唯一标识符
 ///
 /// 每个 Document 都有一个全局唯一的 DocumentId。
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub Uuid);
 
 impl DocumentId {
@@ -87,7 +87,7 @@ impl fmt::Display for DocumentId {
 /// 插件标识符
 ///
 /// 用于唯一标识一个插件实例。
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PluginId {
     /// 插件唯一标识
     pub value: String,
@@ -154,6 +154,18 @@ pub enum PluginError {
         /// 实际版本
         actual: String,
     },
+
+    /// 插件加载失败
+    #[error("插件加载失败: {0}")]
+    LoadFailed(String),
+
+    /// 符号未找到
+    #[error("符号未找到: {0}")]
+    SymbolNotFound(String),
+
+    /// 插件创建失败
+    #[error("插件创建失败: {0}")]
+    CreateFailed(String),
 
     /// IO 错误
     #[error("IO 错误: {0}")]

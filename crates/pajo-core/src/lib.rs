@@ -35,6 +35,7 @@
 //! - [`ParserRegistry`]: 解析器注册表
 //! - [`RendererRegistry`]: 渲染器注册表
 //! - [`ResourceHandlerRegistry`]: 资源处理器注册表
+//! - [`FileFormatRegistry`]: 文件格式注册表
 //!
 //! ### event 模块
 //! 事件系统：
@@ -56,26 +57,27 @@
 //!         // ...
 //! #       todo!()
 //!     }
-//!     
+//!
 //!     fn name(&self) -> &str {
 //!         "My Plugin"
 //!     }
-//!     
+//!
 //!     fn version(&self) -> &str {
 //!         "1.0.0"
 //!     }
-//!     
+//!
 //!     fn initialize(&mut self, api: &mut PluginApi) -> Result<(), PluginError> {
 //!         // 注册解析器、渲染器等
 //!         Ok(())
 //!     }
-//!     
+//!
 //!     fn shutdown(&mut self) -> Result<(), PluginError> {
 //!         Ok(())
 //!     }
 //! }
 //! ```
 
+pub mod config;
 pub mod core;
 pub mod event;
 pub mod model;
@@ -83,6 +85,7 @@ pub mod plugin;
 pub mod registry;
 
 // 核心类型导出
+pub use config::{Config, ConfigError, PluginsConfig};
 pub use core::{
     BlockId, DocumentId, ParseError, PluginError, PluginId, RegisterError, ResourceError,
     ThemeError,
@@ -98,12 +101,15 @@ pub use model::{
 
 // 插件系统导出
 pub use plugin::{
-    is_builtin_block_type, BlockRenderer, BlockRendererFactory, Parser, Plugin, PluginApi,
-    PluginSystem, Rect, RenderContext, ResourceHandler, Theme, BUILTIN_BLOCK_TYPES,
+    is_builtin_block_type, BlockRenderer, BlockRendererFactory, FileFormatSpec, GlobalPluginRegistry,
+    Parser, Plugin, PluginApi, PluginManifest, PluginMeta, PluginRegistry, PluginScanner, PluginSystem,
+    Rect, RenderContext, ResourceHandler, Theme, BUILTIN_BLOCK_TYPES,
 };
 
+// 插件注册宏已通过 #[macro_export] 自动导出到根目录
+
 // 注册表导出
-pub use registry::{ParserRegistry, RendererRegistry, ResourceHandlerRegistry};
+pub use registry::{FileFormat, FileFormatRegistry, ParserRegistry, RendererRegistry, ResourceHandlerRegistry};
 
 // 事件系统导出
 pub use event::{AppEvent, EventContext, EventDispatcher, EventHandler, EventType, UserEvent};

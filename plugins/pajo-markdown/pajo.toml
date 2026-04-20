@@ -1,0 +1,10 @@
+[plugin]
+id = "pajo.markdown"
+name = "Markdown Parser"
+version = "0.1.0"
+description = "提供 Markdown 文档的解析和渲染支持"
+
+[[file_formats]]
+name = "Markdown Document"
+extensions = ["md", "markdown"]
+mime_type = "text/markdown"

@@ -12,10 +12,15 @@
 use crate::core::{ParseError, PluginError, PluginId};
 use crate::event::EventDispatcher;
 use crate::model::Block;
+use crate::registry::{FileFormat, FileFormatRegistry};
+use super::manifest::{PluginManifest, PluginMeta};
 
+use super::registry::GlobalPluginRegistry;
 use super::api::{ParserRegistry, RendererRegistry};
 use super::resource_handler::ResourceHandlerRegistry;
-use super::{Parser, Plugin, PluginApi};
+use super::{Parser, Plugin, PluginApi, PluginScanner};
+
+use libloading::Library;
 
 /// 插件系统
 ///
@@ -28,6 +33,7 @@ use super::{Parser, Plugin, PluginApi};
 /// - 管理渲染器注册表
 /// - 管理资源处理器注册表
 /// - 管理事件分发器
+/// - 管理文件格式注册表
 ///
 /// # 使用示例
 /// ```no_run
@@ -46,6 +52,12 @@ pub struct PluginSystem {
     /// 已加载的插件列表
     plugins: Vec<Box<dyn Plugin>>,
 
+    /// 动态加载的插件库句柄，必须保持与插件实例相同的生命周期
+    loaded_libs: Vec<Library>,
+
+    /// 插件元数据映射
+    metadata: std::collections::HashMap<PluginId, PluginManifest>,
+
     /// 解析器注册表
     parsers: ParserRegistry,
 
@@ -57,6 +69,9 @@ pub struct PluginSystem {
 
     /// 事件分发器
     events: EventDispatcher,
+
+    /// 文件格式注册表
+    file_formats: FileFormatRegistry,
 }
 
 impl PluginSystem {
@@ -71,10 +86,13 @@ impl PluginSystem {
     pub fn new() -> Self {
         Self {
             plugins: Vec::new(),
+            loaded_libs: Vec::new(),
+            metadata: std::collections::HashMap::new(),
             parsers: ParserRegistry::new(),
             renderers: RendererRegistry::new(),
             handlers: ResourceHandlerRegistry::new(),
             events: EventDispatcher::new(),
+            file_formats: FileFormatRegistry::new(),
         }
     }
 
@@ -116,6 +134,7 @@ impl PluginSystem {
             &mut self.renderers,
             &mut self.handlers,
             &mut self.events,
+            &mut self.file_formats,
         );
 
         // 初始化插件
@@ -128,9 +147,187 @@ impl PluginSystem {
             return Err(e);
         }
 
-        // 添加到插件列表
+        // 创建默认的插件元数据
+        let manifest = PluginManifest {
+            plugin: PluginMeta {
+                id: plugin_id.clone(),
+                name: plugin.name().to_string(),
+                version: plugin.version().to_string(),
+                description: None,
+            },
+            file_formats: Vec::new(),
+        };
+
+        // 添加到插件列表和元数据映射
+        self.metadata.insert(plugin_id, manifest);
         self.plugins.push(plugin);
         Ok(())
+    }
+
+    pub fn metadata_insert(&mut self, plugin_id: PluginId, manifest: PluginManifest) {
+        self.metadata.insert(plugin_id, manifest);
+    }
+
+    pub fn plugins_push(&mut self, plugin: Box<dyn Plugin>) {
+        self.plugins.push(plugin);
+    }
+
+    /// 发现并加载插件（使用动态加载）
+    pub fn discover_and_load(&mut self) -> Result<Vec<PluginId>, PluginError> {
+        let loader = super::PluginLoader::new();
+        let plugin_paths = loader.scan_plugins();
+
+        let mut loaded_ids = Vec::new();
+
+        for path in plugin_paths {
+            tracing::info!("正在加载插件: {:?}", path);
+
+            match unsafe { loader.load_plugin(&path) } {
+                Ok(loaded) => {
+                    let mut plugin = loaded.plugin;
+                    let plugin_id = plugin.id().clone();
+
+                    // 从插件实例构建元数据
+                    let manifest = PluginManifest {
+                        plugin: PluginMeta {
+                            id: plugin_id.clone(),
+                            name: plugin.name().to_string(),
+                            version: plugin.version().to_string(),
+                            description: None,
+                        },
+                        file_formats: Vec::new(),
+                    };
+
+                    let mut api = PluginApi::new(
+                        plugin_id.clone(),
+                        &mut self.parsers,
+                        &mut self.renderers,
+                        &mut self.handlers,
+                        &mut self.events,
+                        &mut self.file_formats,
+                    );
+
+                    if let Err(e) = plugin.initialize(&mut api) {
+                        tracing::error!("插件初始化失败 {}: {}", plugin_id, e);
+                        continue;
+                    }
+
+                    self.loaded_libs.push(loaded.lib);
+                    self.plugins.push(plugin);
+                    self.metadata.insert(plugin_id.clone(), manifest);
+                    loaded_ids.push(plugin_id.clone());
+                    tracing::info!("插件加载成功: {}", plugin_id);
+                }
+                Err(e) => {
+                    tracing::warn!("插件 {:?} 加载失败: {}", path, e);
+                }
+            }
+        }
+
+        Ok(loaded_ids)
+    }
+
+    /// 从清单加载插件
+    fn load_plugin_from_manifest(&mut self, manifest: PluginManifest) -> Result<(), PluginError> {
+        let plugin_id = manifest.plugin.id.clone();
+
+        tracing::info!("加载插件: {} v{}", manifest.plugin.name, manifest.plugin.version);
+
+        let plugin = GlobalPluginRegistry::get().create_instance(&manifest)?;
+
+        for format_spec in &manifest.file_formats {
+            let format = FileFormat::new(
+                format_spec.name.clone(),
+                format_spec.extensions.clone(),
+                format_spec.mime_type.clone(),
+            );
+            self.file_formats.register(format);
+        }
+
+        let mut api = PluginApi::new(
+            plugin_id.clone(),
+            &mut self.parsers,
+            &mut self.renderers,
+            &mut self.handlers,
+            &mut self.events,
+            &mut self.file_formats,
+        );
+
+        let mut plugin = plugin;
+        if let Err(e) = plugin.initialize(&mut api) {
+            self.cleanup_plugin(&plugin_id);
+            return Err(e);
+        }
+
+        self.metadata.insert(plugin_id.clone(), manifest);
+        self.plugins.push(plugin);
+        Ok(())
+    }
+
+    /// 发现插件（仅扫描，不加载）
+    pub fn discover_plugins() -> Result<Vec<PluginManifest>, PluginError> {
+        let scanner = PluginScanner::new();
+        scanner.scan().map_err(|e| {
+            PluginError::Other(format!("插件扫描失败: {}", e))
+        })
+    }
+
+    /// 加载单个插件（根据 manifest 预注册文件格式）
+    pub fn load_with_manifest(&mut self, manifest: PluginManifest, plugin: Box<dyn Plugin>) -> Result<(), PluginError> {
+        let plugin_id = manifest.plugin.id.clone();
+
+        for format_spec in &manifest.file_formats {
+            let format = FileFormat::new(
+                format_spec.name.clone(),
+                format_spec.extensions.clone(),
+                format_spec.mime_type.clone(),
+            );
+            self.file_formats.register(format);
+        }
+
+        let mut api = PluginApi::new(
+            plugin_id.clone(),
+            &mut self.parsers,
+            &mut self.renderers,
+            &mut self.handlers,
+            &mut self.events,
+            &mut self.file_formats,
+        );
+
+        let mut plugin = plugin;
+        if let Err(e) = plugin.initialize(&mut api) {
+            self.cleanup_plugin(&plugin_id);
+            return Err(e);
+        }
+
+        self.metadata.insert(plugin_id.clone(), manifest);
+        self.plugins.push(plugin);
+        Ok(())
+    }
+
+    /// 获取插件元数据列表
+    pub fn plugins_metadata(&self) -> Vec<&PluginManifest> {
+        self.metadata.values().collect()
+    }
+
+    /// 获取插件元数据
+    pub fn plugin_metadata(&self, id: &PluginId) -> Option<&PluginManifest> {
+        self.metadata.get(id)
+    }
+
+    /// 获取解析器注册表的可变引用
+    pub fn parsers_mut(&mut self) -> &mut ParserRegistry {
+        &mut self.parsers
+    }
+
+    /// 获取渲染器注册表的可变引用
+    pub fn renderers_mut(&mut self) -> &mut RendererRegistry {
+        &mut self.renderers
+    }
+
+    /// 获取资源处理器注册表的可变引用
+    pub fn handlers_mut(&mut self) -> &mut ResourceHandlerRegistry {
+        &mut self.handlers
     }
 
     /// 卸载插件
@@ -183,7 +380,7 @@ impl PluginSystem {
     ///
     /// # 参数
     /// - `plugin_id`: 插件 ID
-    fn cleanup_plugin(&mut self, plugin_id: &PluginId) {
+    pub fn cleanup_plugin(&mut self, plugin_id: &PluginId) {
         // 取消订阅所有事件
         self.events.unsubscribe(plugin_id);
 
@@ -273,6 +470,22 @@ impl PluginSystem {
         &mut self.events
     }
 
+    /// 获取文件格式注册表
+    ///
+    /// # 返回值
+    /// 返回文件格式注册表的引用。
+    pub fn file_formats(&self) -> &FileFormatRegistry {
+        &self.file_formats
+    }
+
+    /// 获取文件格式注册表的可变引用
+    ///
+    /// # 返回值
+    /// 返回文件格式注册表的可变引用。
+    pub fn file_formats_mut(&mut self) -> &mut FileFormatRegistry {
+        &mut self.file_formats
+    }
+
     /// 关闭插件系统
     ///
     /// # 设计说明
@@ -291,6 +504,13 @@ impl PluginSystem {
         self.renderers.clear();
         self.handlers.clear();
         self.events.clear();
+        self.file_formats.clear();
+    }
+}
+
+impl Drop for PluginSystem {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

@@ -21,6 +21,7 @@
 pub mod app;
 pub mod render;
 pub mod theme;
+pub mod ui;
 
 // 应用程序导出
 pub use app::PajoApp;

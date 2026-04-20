@@ -9,13 +9,13 @@ description = "Pajo core library - types, models, and plugin interfaces"
 
 [dependencies]
 uuid = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+dirs = { workspace = true }
+quick-xml = { workspace = true }
+libloading = { workspace = true }
 
 [dev-dependencies]
-# 测试依赖
 
 [lib]
 name = "pajo_core"

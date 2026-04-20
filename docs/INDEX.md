@@ -19,6 +19,8 @@ docs/
 │   ├── model.md                 # 数据模型
 │   ├── built-in-types.md        # 内置数据结构
 │   ├── plugin.md                # 插件系统
+│   ├── plugin-dynamic-loading.md # 插件动态加载机制
+│   ├── markdown-plugin.md        # Markdown 插件设计
 │   ├── render.md                # 渲染系统
 │   ├── renderer-design.md       # 渲染器设计
 │   ├── event.md                 # 事件系统
@@ -48,6 +50,7 @@ docs/
 | [数据模型](architecture/model.md) | Document、Block、SourceInfo |
 | [内置数据结构](architecture/built-in-types.md) | 内置 Block 类型、Inline Enum |
 | [插件系统](architecture/plugin.md) | Parser、BlockRenderer、ResourceHandler、EventHandler |
+| [Markdown 插件](architecture/markdown-plugin.md) | Markdown 解析插件设计 |
 | [渲染系统](architecture/render.md) | 渲染器注册表、内置渲染器 |
 | [渲染器设计](architecture/renderer-design.md) | 各类型 Block 渲染器详细设计 |
 | [事件系统](architecture/event.md) | AppEvent、UserEvent、EventDispatcher |

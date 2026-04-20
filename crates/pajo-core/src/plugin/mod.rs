@@ -175,14 +175,20 @@
 
 // 模块声明
 mod api;
+mod manifest;
 mod parser;
 mod plugin;
 mod renderer;
 mod resource_handler;
+mod scanner;
 mod system;
+mod registry;
+mod loader;
 
 // 公开导出
 pub use api::{ParserRegistry, PluginApi, RendererRegistry};
+pub use loader::{PluginLoader, PluginPtr};
+pub use manifest::{FileFormatSpec, PluginManifest, PluginMeta};
 pub use parser::Parser;
 pub use plugin::Plugin;
 pub use renderer::{
@@ -190,7 +196,9 @@ pub use renderer::{
     Style, Theme, BUILTIN_BLOCK_TYPES,
 };
 pub use resource_handler::{ResourceHandler, ResourceHandlerRegistry};
+pub use scanner::PluginScanner;
 pub use system::PluginSystem;
+pub use registry::{GlobalPluginRegistry, PluginRegistry};
 
 // 重新导出事件处理器（从 event 模块）
 pub use crate::event::EventHandler;

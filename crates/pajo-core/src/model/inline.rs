@@ -53,8 +53,6 @@
 //! ];
 //! ```
 
-use serde::{Deserialize, Serialize};
-
 use super::LinkTarget;
 
 /// 文本格式
@@ -74,7 +72,7 @@ use super::LinkTarget;
 ///     .with_color("#FF0000")
 ///     .with_underline(true);
 /// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextFormat {
     /// 文本颜色（CSS 颜色值）
     pub color: Option<String>,
@@ -85,16 +83,12 @@ pub struct TextFormat {
     /// 字体族
     pub font_family: Option<String>,
     /// 下划线
-    #[serde(default)]
     pub underline: bool,
     /// 删除线
-    #[serde(default)]
     pub strikethrough: bool,
     /// 上标
-    #[serde(default)]
     pub superscript: bool,
     /// 下标
-    #[serde(default)]
     pub subscript: bool,
 }
 
@@ -196,14 +190,13 @@ impl TextFormat {
 /// # 性能考虑
 /// - 行内内容通常较小，直接使用 `Vec<Inline>` 而非 `Arc<Vec>`
 /// - 如果需要共享大型行内内容，可以在上层使用 `Arc<Inline>`
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Inline {
     /// 纯文本（带格式）
     Text {
         /// 文本内容
         content: String,
         /// 文本格式
-        #[serde(default)]
         format: TextFormat,
     },
     /// 加粗（可包含嵌套行内内容）
@@ -682,14 +675,4 @@ mod tests {
         assert!(Inline::soft_break().is_soft_break());
     }
 
-    #[test]
-    fn test_serialize_deserialize() {
-        let inline = Inline::strong(vec![
-            Inline::text("Hello "),
-            Inline::emphasis(vec![Inline::text("World")]),
-        ]);
-        let json = serde_json::to_string(&inline).unwrap();
-        let deserialized: Inline = serde_json::from_str(&json).unwrap();
-        assert_eq!(inline, deserialized);
-    }
 }

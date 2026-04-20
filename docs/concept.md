@@ -330,10 +330,10 @@ pub trait LayoutStrategy: Send + Sync {
 |------|------|------|
 | 语言 | Rust 1.75+ | 主开发语言 |
 | UI 框架 | egui/eframe | 即时模式 GUI |
-| 插件运行时 | wasmtime | WASM 插件执行 |
+| 插件运行时 | libloading | 动态插件加载 |
 | Markdown 解析 | pulldown-cmark | CommonMark + GFM |
 | 语法高亮 | syntect | 代码块着色 |
-| 序列化 | serde + serde_json | 配置和数据持久化 |
+| 配置持久化 | quick-xml | XML 配置文件读写 |
 | 并发 | rayon | 并行迭代 |
 | 错误处理 | thiserror | 自定义错误类型 |
 | 日志 | tracing | 结构化日志 |

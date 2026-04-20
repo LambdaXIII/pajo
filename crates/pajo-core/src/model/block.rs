@@ -42,8 +42,6 @@ use std::any::Any;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
-
 use super::Inline;
 use super::{ColumnAlignment, ImageSource, ListItemMarker, TableCell};
 use crate::core::{BlockId, PluginId};
@@ -214,7 +212,7 @@ pub trait ContainerContent: Block {
 /// - 记录 Block 的原始来源
 /// - 支持批注追踪：批注可以定位到原始文件的具体行
 /// - 支持多文件拼接：区分提供者和解析者
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceInfo {
     /// 原始文件路径
     pub file: PathBuf,

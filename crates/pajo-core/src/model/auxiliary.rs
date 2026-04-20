@@ -9,8 +9,6 @@
 
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
-
 use super::Inline;
 
 /// 图片来源
@@ -21,7 +19,7 @@ use super::Inline;
 /// - `Path`: 本地文件路径
 /// - `Url`: 网络链接
 /// - `Data`: 内嵌的二进制数据
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImageSource {
     /// 本地文件路径
     Path(PathBuf),
@@ -102,7 +100,7 @@ impl ImageSource {
 /// - `Internal`: 内部文档位置（指向特定块）
 /// - `External`: 外部链接（URL）
 /// - `File`: 文件路径
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LinkTarget {
     /// 内部文档位置
     Internal(crate::core::BlockId),
@@ -208,7 +206,7 @@ impl std::fmt::Display for LinkTarget {
 /// assert!(!number.is_bullet());
 /// assert!(number.is_numbered());
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListItemMarker {
     /// 无序列表标记（如 `*`, `-`, `+`）
     Bullet(char),
@@ -304,7 +302,7 @@ impl ListItemMarker {
 /// let default = ColumnAlignment::default();
 /// assert_eq!(default, ColumnAlignment::None);
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColumnAlignment {
     /// 左对齐
     Left,
@@ -358,7 +356,7 @@ impl ColumnAlignment {
 /// let cell = TableCell::from_text("Hello");
 /// assert!(!cell.is_empty());
 /// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableCell {
     /// 单元格内容（行内富文本）
     pub inlines: Vec<Inline>,

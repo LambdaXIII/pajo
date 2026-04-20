@@ -230,13 +230,12 @@ pub struct Annotation {
 impl AnnotationPlugin {
     /// 保存批注
     pub fn save_annotation(&self, annotation: &Annotation) -> Result<(), Error> {
-        // 批注文件与原文件同目录
         let annotation_path = annotation.file.with_extension("md.annotation");
-        let content = serde_json::to_string(annotation)?;
+        let content = quick_xml::to_string_pretty(annotation)?;
         std::fs::write(&annotation_path, content)?;
         Ok(())
     }
-    
+
     /// 加载批注
     pub fn load_annotations(&self, file: &Path) -> Result<Vec<Annotation>, Error> {
         let annotation_path = file.with_extension("md.annotation");
@@ -244,7 +243,7 @@ impl AnnotationPlugin {
             return Ok(vec![]);
         }
         let content = std::fs::read_to_string(&annotation_path)?;
-        let annotations = serde_json::from_str(&content)?;
+        let annotations = quick_xml::from_str(&content)?;
         Ok(annotations)
     }
 }

@@ -113,9 +113,9 @@ pajo/
 
 | Crate | 职责 | 依赖 |
 |-------|------|------|
-| `pajo-core` | 核心类型、数据模型、插件接口 | uuid, serde, thiserror |
+| `pajo-core` | 核心类型、数据模型、插件接口 | uuid, thiserror, quick-xml |
 | `pajo` | GUI 应用程序、框架层、引擎层、协调层 | pajo-core, eframe, egui |
-| `pajo-markdown` | Markdown 解析插件 | pajo-core |
+| `pajo-markdown` | Markdown 解析插件（动态加载） | pajo-core |
 
 ---
 
