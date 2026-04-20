@@ -480,7 +480,6 @@ pub const BUILTIN_BLOCK_TYPES: &[&str] = &[
     "image",
     "table",
     "divider",
-    "collapsible",
     "attachment",
 ];
 

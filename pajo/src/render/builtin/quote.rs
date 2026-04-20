@@ -2,10 +2,11 @@
 //!
 //! 本模块实现引用块（Quote）的渲染逻辑。
 
-use pajo_core::model::Block;
+use pajo_core::model::{Block, ContainerContent, QuoteBlock};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
+use crate::render::builtin::BuiltinRenderers;
 
 /// 引用块渲染器
 ///
@@ -54,20 +55,42 @@ impl QuoteRenderer {
     ///
     /// # 返回值
     /// 返回渲染结果
-    ///
-    /// # TODO
-    /// 需要具体的 QuoteBlock 类型实现后，通过 as_any() downcast 获取 content
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        self.render_with_children(block, ctx, &BuiltinRenderers::new())
+    }
+
+    /// 渲染引用块（带递归渲染支持）
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    /// - `renderers`: 渲染器集合，用于递归渲染子块
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    pub fn render_with_children(
+        &self,
+        block: &dyn Block,
+        ctx: &mut impl EguiRenderContext,
+        renderers: &BuiltinRenderers,
+    ) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "quote" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 QuoteBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let quote_block = block.as_any().downcast_ref::<QuoteBlock>().unwrap();
-        // let content = quote_block.content();
+        // 通过 as_any() downcast 获取 QuoteBlock
+        let quote_block = match block.as_any().downcast_ref::<QuoteBlock>() {
+            Some(q) => q,
+            None => {
+                tracing::warn!("无法将块 downcast 为 QuoteBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
+        let children = quote_block.children();
         let theme = ctx.concrete_theme().clone();
+        let parent_doc = ctx.document_ptr();
 
         egui::Frame::none()
             .fill(theme.colors.surface)
@@ -87,11 +110,16 @@ impl QuoteRenderer {
 
                 ui.add_space(Self::BORDER_WIDTH + Self::PADDING);
 
-                // TODO: 递归渲染嵌套块
-                ui.label(
-                    egui::RichText::new("[Quote content]")
-                        .color(theme.colors.text_primary),
-                );
+                // 递归渲染嵌套块
+                for child in children {
+                    let mut child_ctx = crate::render::RenderContext::new(
+                        ui,
+                        child.id(),
+                        unsafe { &*parent_doc },
+                        &theme,
+                    );
+                    renderers.render_with_self(child.as_ref(), &mut child_ctx, renderers);
+                }
             });
 
         ctx.egui_ui().add_space(theme.spacing.paragraph_gap);

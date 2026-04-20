@@ -13,7 +13,7 @@ use pajo_core::plugin::RenderResult;
 use crate::render::EguiRenderContext;
 
 use super::{
-    AttachmentRenderer, CodeRenderer, CollapsibleRenderer, DividerRenderer, HeadingRenderer,
+    AttachmentRenderer, CodeRenderer, DividerRenderer, HeadingRenderer,
     ImageRenderer, ListRenderer, ParagraphRenderer, QuoteRenderer, TableRenderer,
 };
 
@@ -51,8 +51,6 @@ pub struct BuiltinRenderers {
     table: TableRenderer,
     /// 分隔线渲染器
     divider: DividerRenderer,
-    /// 可折叠容器渲染器
-    collapsible: CollapsibleRenderer,
     /// 附件渲染器
     attachment: AttachmentRenderer,
 }
@@ -72,7 +70,6 @@ impl BuiltinRenderers {
             image: ImageRenderer::new(),
             table: TableRenderer::new(),
             divider: DividerRenderer::new(),
-            collapsible: CollapsibleRenderer::new(),
             attachment: AttachmentRenderer::new(),
         }
     }
@@ -88,16 +85,33 @@ impl BuiltinRenderers {
     /// # 返回值
     /// 返回渲染结果
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        self.render_with_self(block, ctx, self)
+    }
+
+    /// 渲染块（带自身引用，用于递归渲染）
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    /// - `renderers`: 渲染器集合的引用（用于递归）
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    pub fn render_with_self(
+        &self,
+        block: &dyn Block,
+        ctx: &mut impl EguiRenderContext,
+        renderers: &BuiltinRenderers,
+    ) -> RenderResult {
         match block.block_type_id() {
             "heading" => self.heading.render(block, ctx),
             "paragraph" => self.paragraph.render(block, ctx),
             "code" => self.code.render(block, ctx),
-            "quote" => self.quote.render(block, ctx),
-            "list_item" => self.list.render(block, ctx),
+            "quote" => self.quote.render_with_children(block, ctx, renderers),
+            "list_item" => self.list.render_with_children(block, ctx, renderers),
             "image" => self.image.render(block, ctx),
             "table" => self.table.render(block, ctx),
             "divider" => self.divider.render(block, ctx),
-            "collapsible" => self.collapsible.render(block, ctx),
             "attachment" => self.attachment.render(block, ctx),
             _ => {
                 // 自定义块由插件渲染器处理
@@ -116,7 +130,7 @@ impl BuiltinRenderers {
     pub fn is_builtin(&self, block: &dyn Block) -> bool {
         matches!(block.block_type_id(),
             "heading" | "paragraph" | "code" | "quote" | "list_item" |
-            "image" | "table" | "divider" | "collapsible" | "attachment"
+            "image" | "table" | "divider" | "attachment"
         )
     }
 
@@ -158,11 +172,6 @@ impl BuiltinRenderers {
     /// 获取分隔线渲染器
     pub fn divider(&self) -> &DividerRenderer {
         &self.divider
-    }
-
-    /// 获取可折叠容器渲染器
-    pub fn collapsible(&self) -> &CollapsibleRenderer {
-        &self.collapsible
     }
 
     /// 获取附件渲染器

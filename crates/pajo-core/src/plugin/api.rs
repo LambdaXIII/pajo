@@ -95,6 +95,7 @@ impl ParserRegistry {
     pub fn register(&mut self, parser: Box<dyn Parser>) {
         let parser: Arc<dyn Parser> = Arc::from(parser);
         for ext in parser.supported_extensions() {
+            tracing::info!("注册解析器: {} -> {}", ext, parser.name());
             self.by_extension
                 .insert(ext.to_string(), Arc::clone(&parser));
         }
@@ -108,6 +109,14 @@ impl ParserRegistry {
     /// 获取已注册的解析器数量
     pub fn parser_count(&self) -> usize {
         self.by_extension.len()
+    }
+    
+    /// 获取所有已注册的解析器信息（用于调试）
+    pub fn registered_parsers(&self) -> Vec<(&str, &str)> {
+        self.by_extension
+            .iter()
+            .map(|(ext, parser)| (ext.as_str(), parser.name()))
+            .collect()
     }
 
     /// 清空所有解析器

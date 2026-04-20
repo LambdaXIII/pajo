@@ -2,7 +2,7 @@
 //!
 //! 本模块实现段落块（Paragraph）的渲染逻辑。
 
-use pajo_core::model::{Block, Inline};
+use pajo_core::model::{Block, Inline, ParagraphBlock, TextContent};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -137,28 +137,38 @@ impl ParagraphRenderer {
     /// # 返回值
     /// 返回渲染结果
     ///
-    /// # TODO
-    /// 需要具体的 ParagraphBlock 类型实现后，通过 as_any() downcast 获取 content
+    /// 渲染段落块
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    ///
+    /// # 返回值
+    /// 返回渲染结果
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "paragraph" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 ParagraphBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let paragraph_block = block.as_any().downcast_ref::<ParagraphBlock>().unwrap();
-        // let content = paragraph_block.content();
+        // 通过 as_any() downcast 获取 ParagraphBlock
+        let paragraph_block = match block.as_any().downcast_ref::<ParagraphBlock>() {
+            Some(p) => p,
+            None => {
+                tracing::warn!("无法将块 downcast 为 ParagraphBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
-        // 临时实现：显示占位符
         let theme = ctx.concrete_theme().clone();
+        let inlines = paragraph_block.inlines();
 
         egui::ScrollArea::horizontal()
             .id_salt(format!("paragraph_{}", block.id()))
             .show(ctx.egui_ui(), |ui| {
-                ui.label(
-                    egui::RichText::new("[Paragraph content]")
-                        .color(theme.colors.text_primary),
-                );
+                ui.horizontal_wrapped(|ui| {
+                    self.render_inlines(inlines, ui, &theme);
+                });
             });
 
         ctx.egui_ui().add_space(theme.spacing.paragraph_gap);

@@ -2,7 +2,7 @@
 //!
 //! 本模块实现代码块（Code）的渲染逻辑。
 
-use pajo_core::model::Block;
+use pajo_core::model::{Block, CodeBlock, RawContent};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -52,21 +52,23 @@ impl CodeRenderer {
     ///
     /// # 返回值
     /// 返回渲染结果
-    ///
-    /// # TODO
-    /// 需要具体的 CodeBlock 类型实现后，通过 as_any() downcast 获取 language 和 source
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "code" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 CodeBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let code_block = block.as_any().downcast_ref::<CodeBlock>().unwrap();
-        // let language = code_block.language();
-        // let source = code_block.source();
+        // 通过 as_any() downcast 获取 CodeBlock
+        let code_block = match block.as_any().downcast_ref::<CodeBlock>() {
+            Some(c) => c,
+            None => {
+                tracing::warn!("无法将块 downcast 为 CodeBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
-        // 临时实现：显示占位符
+        let content = code_block.content();
+        let language = code_block.language();
         let theme = ctx.concrete_theme().clone();
 
         egui::Frame::none()
@@ -77,23 +79,26 @@ impl CodeRenderer {
             ))
             .rounding(Self::ROUNDING)
             .show(ctx.egui_ui(), |ui| {
-                ui.label(
-                    egui::RichText::new("[Code Block]")
-                        .small()
-                        .weak()
-                        .color(theme.colors.text_secondary),
-                );
-                ui.add_space(4.0);
+                // 显示语言标签（如果有）
+                if let Some(lang) = language {
+                    ui.label(
+                        egui::RichText::new(lang)
+                            .small()
+                            .color(theme.colors.text_secondary),
+                    );
+                    ui.add_space(4.0);
+                }
 
+                // 显示代码内容
                 egui::ScrollArea::vertical()
                     .max_height(Self::MAX_HEIGHT)
                     .id_salt(format!("code_{}", block.id()))
                     .show(ui, |ui| {
                         ui.add(egui::Label::new(
-                            egui::RichText::new("// TODO: Code content")
+                            egui::RichText::new(content)
                                 .monospace()
                                 .color(theme.colors.code_text),
-                        ));
+                        ).wrap_mode(egui::TextWrapMode::Extend));
                     });
             });
 

@@ -2,7 +2,7 @@
 //!
 //! 本模块实现表格块（Table）的渲染逻辑。
 
-use pajo_core::model::Block;
+use pajo_core::model::{Block, Inline, TableBlock};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -53,43 +53,73 @@ impl TableRenderer {
     ///
     /// # 返回值
     /// 返回渲染结果
-    ///
-    /// # TODO
-    /// 需要具体的 TableBlock 类型实现后，通过 as_any() downcast 获取 headers 和 rows
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "table" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 TableBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let table_block = block.as_any().downcast_ref::<TableBlock>().unwrap();
-        // let headers = table_block.headers();
-        // let rows = table_block.rows();
+        // 通过 as_any() downcast 获取 TableBlock
+        let table_block = match block.as_any().downcast_ref::<TableBlock>() {
+            Some(t) => t,
+            None => {
+                tracing::warn!("无法将块 downcast 为 TableBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
+        let headers = &table_block.headers;
+        let rows = &table_block.rows;
         let theme = ctx.concrete_theme().clone();
+
+        if headers.is_empty() {
+            ctx.egui_ui().label(
+                egui::RichText::new("[空表格]")
+                    .color(theme.colors.text_secondary),
+            );
+            ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
+            return RenderResult::Ok;
+        }
 
         egui::Frame::none()
             .rounding(Self::ROUNDING)
             .show(ctx.egui_ui(), |ui| {
-                ui.label(
-                    egui::RichText::new("[Table placeholder]")
-                        .color(theme.colors.text_secondary),
-                );
+                egui::Grid::new(format!("table_{}", block.id()))
+                    .num_columns(headers.len())
+                    .spacing(egui::vec2(Self::CELL_PADDING, Self::CELL_PADDING))
+                    .min_col_width(60.0)
+                    .show(ui, |ui| {
+                        // 渲染表头
+                        for header in headers {
+                            ui.label(
+                                egui::RichText::new(Self::inlines_to_text(&header.inlines))
+                                    .strong()
+                                    .color(theme.colors.text_primary),
+                            );
+                        }
+                        ui.end_row();
 
-                // TODO: 渲染实际表格内容
-                // egui::Grid::new(format!("table_{}", block.id()))
-                //     .num_columns(headers.len())
-                //     .spacing(egui::vec2(Self::CELL_PADDING, Self::CELL_PADDING))
-                //     .min_col_width(60.0)
-                //     .show(ui, |ui| {
-                //         // 渲染表头和数据行...
-                //     });
+                        // 渲染数据行
+                        for row in rows {
+                            for cell in row {
+                                ui.label(
+                                    egui::RichText::new(Self::inlines_to_text(&cell.inlines))
+                                        .color(theme.colors.text_primary),
+                                );
+                            }
+                            ui.end_row();
+                        }
+                    });
             });
 
         ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
 
         RenderResult::Ok
+    }
+
+    /// 将行内内容列表转换为纯文本
+    fn inlines_to_text(inlines: &[Inline]) -> String {
+        Inline::extract_plain_text(inlines)
     }
 
     /// 检查是否支持指定的块类型

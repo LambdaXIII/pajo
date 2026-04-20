@@ -304,11 +304,20 @@ impl eframe::App for PajoApp {
         });
 
         let theme = self.theme_manager.current_theme();
-
+        let block_count = self.document.blocks().len();
+        
+        tracing::info!("文档块数量: {}", block_count);
+        
+        for (i, block) in self.document.blocks().iter().enumerate() {
+            tracing::info!("块 #{}: {}", i, block.block_type_id());
+        }
+        
         // 渲染中央阅读区域
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.label("点击上方 '📁 打开' 按钮打开文件");
-            ui.separator();
+            if self.document.blocks().is_empty() {
+                ui.label("点击上方 '📁 打开' 按钮打开文件");
+                ui.separator();
+            }
             
             let mut canvas = Canvas::new(ui);
             canvas.render_document(&self.document, theme);

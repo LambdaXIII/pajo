@@ -2,10 +2,11 @@
 //!
 //! 本模块实现列表项（ListItem）的渲染逻辑。
 
-use pajo_core::model::Block;
+use pajo_core::model::{Block, ContainerContent, ListItemBlock};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
+use crate::render::builtin::BuiltinRenderers;
 
 /// 列表渲染器
 ///
@@ -52,21 +53,43 @@ impl ListRenderer {
     ///
     /// # 返回值
     /// 返回渲染结果
-    ///
-    /// # TODO
-    /// 需要具体的 ListItemBlock 类型实现后，通过 as_any() downcast 获取 content 和 checked
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
+        self.render_with_children(block, ctx, &BuiltinRenderers::new())
+    }
+
+    /// 渲染列表项块（带递归渲染支持）
+    ///
+    /// # 参数
+    /// - `block`: 要渲染的块
+    /// - `ctx`: 渲染上下文
+    /// - `renderers`: 渲染器集合，用于递归渲染子块
+    ///
+    /// # 返回值
+    /// 返回渲染结果
+    pub fn render_with_children(
+        &self,
+        block: &dyn Block,
+        ctx: &mut impl EguiRenderContext,
+        renderers: &BuiltinRenderers,
+    ) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "list_item" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 ListItemBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let list_block = block.as_any().downcast_ref::<ListItemBlock>().unwrap();
-        // let content = list_block.content();
-        // let checked = list_block.checked();
+        // 通过 as_any() downcast 获取 ListItemBlock
+        let list_item_block = match block.as_any().downcast_ref::<ListItemBlock>() {
+            Some(l) => l,
+            None => {
+                tracing::warn!("无法将块 downcast 为 ListItemBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
+        let children = list_item_block.children();
+        let checked = list_item_block.checked;
         let theme = ctx.concrete_theme().clone();
+        let parent_doc = ctx.document_ptr();
 
         egui::Frame::none()
             .inner_margin(egui::vec2(0.0, 2.0))
@@ -74,23 +97,37 @@ impl ListRenderer {
                 ui.horizontal(|ui| {
                     ui.add_space(theme.spacing.list_indent);
 
-                    // TODO: 根据 checked 状态显示复选框或圆点
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(Self::BULLET_SIZE * 2.0, Self::BULLET_SIZE * 2.0), egui::Sense::hover());
-                    let center = rect.center();
-                    ui.painter().circle_filled(
-                        center,
-                        Self::BULLET_SIZE / 2.0,
-                        theme.colors.list_bullet,
-                    );
+                    // 根据 checked 状态显示复选框或圆点
+                    if let Some(is_checked) = checked {
+                        // 任务列表项，显示复选框
+                        let mut checked_state = is_checked;
+                        ui.checkbox(&mut checked_state, "");
+                    } else {
+                        // 普通列表项，显示圆点
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(Self::BULLET_SIZE * 2.0, Self::BULLET_SIZE * 2.0), egui::Sense::hover());
+                        let center = rect.center();
+                        ui.painter().circle_filled(
+                            center,
+                            Self::BULLET_SIZE / 2.0,
+                            theme.colors.list_bullet,
+                        );
+                    }
 
                     ui.add_space(4.0);
 
-                    // TODO: 渲染嵌套内容
-                    ui.label(
-                        egui::RichText::new("[List item content]")
-                            .color(theme.colors.text_primary),
-                    );
+                    // 递归渲染嵌套内容
+                    ui.vertical(|ui| {
+                        for child in children {
+                            let mut child_ctx = crate::render::RenderContext::new(
+                                ui,
+                                child.id(),
+                                unsafe { &*parent_doc },
+                                &theme,
+                            );
+                            renderers.render_with_self(child.as_ref(), &mut child_ctx, renderers);
+                        }
+                    });
                 });
             });
 

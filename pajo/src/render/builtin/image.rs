@@ -2,7 +2,7 @@
 //!
 //! 本模块实现图片块（Image）的渲染逻辑。
 
-use pajo_core::model::Block;
+use pajo_core::model::{Block, ImageBlock};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -86,20 +86,24 @@ impl ImageRenderer {
     ///
     /// # 返回值
     /// 返回渲染结果
-    ///
-    /// # TODO
-    /// 需要具体的 ImageBlock 类型实现后，通过 as_any() downcast 获取 source 和 alt
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "image" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 ImageBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let image_block = block.as_any().downcast_ref::<ImageBlock>().unwrap();
-        // let source = image_block.source();
-        // let alt = image_block.alt();
+        // 通过 as_any() downcast 获取 ImageBlock
+        let image_block = match block.as_any().downcast_ref::<ImageBlock>() {
+            Some(i) => i,
+            None => {
+                tracing::warn!("无法将块 downcast 为 ImageBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
+        let source = &image_block.image_source;
+        let alt = &image_block.alt;
+        let _title = image_block.title.as_ref();
         let theme = ctx.concrete_theme().clone();
         let available_width = ctx.egui_ui().available_width() * Self::MAX_WIDTH_RATIO;
 
@@ -108,11 +112,17 @@ impl ImageRenderer {
             .show(ctx.egui_ui(), |ui| {
                 ui.set_max_width(available_width);
 
-                // 临时显示占位符
-                self.render_placeholder("Image", ui, &theme);
+                // 显示图片占位符（实际图片加载需要异步支持）
+                self.render_placeholder(alt, ui, &theme);
 
+                // 显示图片来源
+                let source_text = match source {
+                    pajo_core::model::ImageSource::Path(path) => path.to_string_lossy().to_string(),
+                    pajo_core::model::ImageSource::Url(url) => url.clone(),
+                    pajo_core::model::ImageSource::Data(_) => "[内嵌图片]".to_string(),
+                };
                 ui.label(
-                    egui::RichText::new("[Image source]")
+                    egui::RichText::new(source_text)
                         .small()
                         .color(theme.colors.text_secondary),
                 );

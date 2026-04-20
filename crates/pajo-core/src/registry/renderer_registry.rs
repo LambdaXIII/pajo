@@ -26,7 +26,6 @@ pub const BUILTIN_BLOCK_TYPES: &[&str] = &[
     "image",       // 图片
     "table",       // 表格
     "divider",     // 分隔线
-    "collapsible", // 可折叠容器
     "attachment",  // 附件
 ];
 

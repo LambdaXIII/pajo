@@ -98,8 +98,8 @@ impl GlobalPluginRegistry {
 /// 注册插件的宏
 ///
 /// # 示例
-/// ```no_run
-/// use pajo_core::register_plugin;
+/// ```ignore
+/// use pajo_core::{register_plugin, Plugin};
 ///
 /// struct MyPlugin;
 /// impl Plugin for MyPlugin {

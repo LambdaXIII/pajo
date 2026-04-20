@@ -34,6 +34,12 @@ pub trait EguiRenderContext: RenderContextTrait {
 
     /// 获取具体的 Theme 结构体引用
     fn concrete_theme(&self) -> &Theme;
+
+    /// 获取当前文档指针
+    ///
+    /// 返回原始指针以避免与 egui_ui() 的可变借用冲突。
+    /// 调用方需确保在 RenderContext 存活期间使用。
+    fn document_ptr(&self) -> *const Document;
 }
 
 /// 渲染上下文
@@ -137,5 +143,9 @@ impl EguiRenderContext for RenderContext<'_> {
 
     fn concrete_theme(&self) -> &Theme {
         self.theme
+    }
+
+    fn document_ptr(&self) -> *const Document {
+        self.document
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! 本模块实现标题块（Heading）的渲染逻辑。
 
-use pajo_core::model::Block;
+use pajo_core::model::{Block, HeadingBlock, Inline, TextContent};
 use pajo_core::plugin::RenderResult;
 
 use crate::render::EguiRenderContext;
@@ -61,44 +61,126 @@ impl HeadingRenderer {
     /// 渲染标题块
     ///
     /// # 参数
-    /// - `_block`: 要渲染的块（必须是标题块）
+    /// - `block`: 要渲染的块（必须是标题块）
     /// - `ctx`: 渲染上下文
     ///
     /// # 返回值
     /// 返回渲染结果
-    ///
-    /// # TODO
-    /// 需要具体的 HeadingBlock 类型实现后，通过 as_any() downcast 获取 level 和 content
     pub fn render(&self, block: &dyn Block, ctx: &mut impl EguiRenderContext) -> RenderResult {
         // 验证块类型
         if block.block_type_id() != "heading" {
             return RenderResult::UseDefault;
         }
 
-        // TODO: 当 HeadingBlock 类型实现后，使用 as_any() downcast 获取具体内容
-        // let heading_block = block.as_any().downcast_ref::<HeadingBlock>().unwrap();
-        // let level = heading_block.level();
-        // let content = heading_block.content();
+        // 通过 as_any() downcast 获取 HeadingBlock
+        let heading_block = match block.as_any().downcast_ref::<HeadingBlock>() {
+            Some(h) => h,
+            None => {
+                tracing::warn!("无法将块 downcast 为 HeadingBlock");
+                return RenderResult::UseDefault;
+            }
+        };
 
-        // 临时实现：使用 heading_level() 获取级别，内容显示为占位符
-        let theme = ctx.concrete_theme().clone();
-        let level = block.heading_level().unwrap_or(1);
+        let level = heading_block.level();
+        let inlines = heading_block.inlines();
         let scale = self.get_scale(level);
+        let theme = ctx.concrete_theme().clone();
         let font_size = theme.typography.base_size * scale;
 
         ctx.egui_ui().add_space(theme.spacing.heading_gap);
 
-        // 临时显示占位符文本
-        ctx.egui_ui().label(
-            egui::RichText::new(format!("[Heading {}]", level))
-                .size(font_size)
-                .strong()
-                .color(theme.colors.heading),
-        );
+        // 渲染标题内容
+        ctx.egui_ui().horizontal_wrapped(|ui| {
+            for inline in inlines {
+                self.render_heading_inline(inline, ui, &theme, font_size);
+            }
+        });
 
         ctx.egui_ui().add_space(theme.spacing.paragraph_gap);
 
         RenderResult::Ok
+    }
+
+    /// 渲染标题行内内容
+    fn render_heading_inline(
+        &self,
+        inline: &Inline,
+        ui: &mut egui::Ui,
+        theme: &crate::theme::Theme,
+        font_size: f32,
+    ) {
+        match inline {
+            Inline::Text { content, .. } => {
+                ui.label(
+                    egui::RichText::new(content)
+                        .size(font_size)
+                        .strong()
+                        .color(theme.colors.heading),
+                );
+            }
+            Inline::Strong(inlines) => {
+                let text = Inline::extract_plain_text(inlines);
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(font_size)
+                        .strong()
+                        .color(theme.colors.heading),
+                );
+            }
+            Inline::Emphasis(inlines) => {
+                let text = Inline::extract_plain_text(inlines);
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(font_size)
+                        .italics()
+                        .color(theme.colors.heading),
+                );
+            }
+            Inline::Code(code) => {
+                ui.label(
+                    egui::RichText::new(code)
+                        .size(font_size)
+                        .monospace()
+                        .color(theme.colors.code_text)
+                        .background_color(theme.colors.code_background),
+                );
+            }
+            Inline::Link { text, target } => {
+                let response = ui.hyperlink_to(
+                    egui::RichText::new(text)
+                        .size(font_size)
+                        .color(theme.colors.link),
+                    target,
+                );
+                let _ = response;
+            }
+            Inline::Image { alt, source } => {
+                ui.label(
+                    egui::RichText::new(format!("[图片: {}]", alt))
+                        .size(font_size)
+                        .color(theme.colors.text_secondary),
+                );
+                let _ = source;
+            }
+            Inline::Emoji(emoji) => {
+                ui.label(egui::RichText::new(emoji).size(font_size));
+            }
+            Inline::LineBreak => {
+                ui.label("");
+            }
+            Inline::Strikethrough(inlines) => {
+                let text = Inline::extract_plain_text(inlines);
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(font_size)
+                        .strikethrough()
+                        .color(theme.colors.heading),
+                );
+            }
+            Inline::SoftBreak => {
+                ui.label(" ");
+            }
+        }
     }
 
     /// 检查是否支持指定的块类型

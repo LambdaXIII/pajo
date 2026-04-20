@@ -447,11 +447,24 @@ impl PluginSystem {
             .and_then(|e| e.to_str())
             .ok_or_else(|| ParseError::UnsupportedFormat(path.display().to_string()))?;
 
+        tracing::info!("查找解析器，扩展名: {}", extension);
+        tracing::info!("已注册的解析器数量: {}", self.parsers.parser_count());
+        
+        for (ext, parser_name) in self.parsers.registered_parsers() {
+            tracing::info!("注册的解析器: {} -> {}", ext, parser_name);
+        }
+
         let parser = self
             .find_parser(extension)
             .ok_or_else(|| ParseError::NoParser(extension.to_string()))?;
 
-        parser.parse(source, path)
+        tracing::info!("使用解析器: {}", parser.name());
+
+        let result = parser.parse(source, path)?;
+
+        tracing::info!("解析结果: {} 个块", result.len());
+
+        Ok(result)
     }
 
     /// 获取事件分发器

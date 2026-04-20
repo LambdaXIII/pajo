@@ -16,13 +16,11 @@
 //! - [`ImageRenderer`]: 图片渲染器
 //! - [`TableRenderer`]: 表格渲染器
 //! - [`DividerRenderer`]: 分隔线渲染器
-//! - [`CollapsibleRenderer`]: 可折叠容器渲染器
 //! - [`AttachmentRenderer`]: 附件渲染器
 
 pub mod attachment;
 pub mod builtin_renderers;
 pub mod code;
-pub mod collapsible;
 pub mod divider;
 pub mod heading;
 pub mod image;
@@ -35,7 +33,6 @@ pub mod table;
 pub use attachment::AttachmentRenderer;
 pub use builtin_renderers::BuiltinRenderers;
 pub use code::CodeRenderer;
-pub use collapsible::CollapsibleRenderer;
 pub use divider::DividerRenderer;
 pub use heading::HeadingRenderer;
 pub use image::ImageRenderer;
