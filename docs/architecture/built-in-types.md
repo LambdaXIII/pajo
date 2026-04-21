@@ -131,6 +131,7 @@ graph LR
 | ImageBlock | - | `source`, `alt`, `title` | `"image"` |
 | TableBlock | - | `headers`, `rows`, `alignments` | `"table"` |
 | ThematicBreakBlock | - | - | `"thematic_break"` |
+| ErrorBlock | - | `summary`, `detail` | `"error"` |
 
 ---
 
@@ -290,6 +291,28 @@ pub struct ThematicBreakBlock {
 ```
 
 **说明**：水平分割线，无额外字段。
+
+---
+
+### ErrorBlock
+
+```rust
+pub struct ErrorBlock {
+    pub id: BlockId,
+    pub source: SourceInfo,
+    pub summary: String,
+    pub detail: String,
+}
+```
+
+**字段说明**：
+- `summary`：错误摘要，默认显示的一行提示
+- `detail`：错误详情，点击展开后显示的详细信息
+
+**设计理由**：
+- 解析器遇到暂时不支持的语法时，生成 ErrorBlock 保证文档结构完整性
+- 提供摘要和详情两个字段，便于用户理解问题
+- 渲染为可展开的错误提示，点击后查看详情
 
 ---
 

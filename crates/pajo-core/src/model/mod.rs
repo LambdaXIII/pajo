@@ -41,8 +41,8 @@ pub mod inline;
 // 重新导出主要类型
 pub use auxiliary::{ColumnAlignment, ImageSource, LinkTarget, ListItemMarker, TableCell};
 pub use block::{
-    Block, CodeBlock, ContainerContent, HeadingBlock, ImageBlock, ListBlock, ListItemBlock,
-    ParagraphBlock, QuoteBlock, RawContent, SourceInfo, TableBlock, TextContent,
+    Block, CodeBlock, ContainerContent, ErrorBlock, HeadingBlock, ImageBlock, ListBlock,
+    ListItemBlock, ParagraphBlock, QuoteBlock, RawContent, SourceInfo, TableBlock, TextContent,
     ThematicBreakBlock,
 };
 pub use document::{Document, Source, SubDocument};

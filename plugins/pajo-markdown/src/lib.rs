@@ -254,7 +254,18 @@ impl MarkdownParser {
                 self.handle_link_end(blocks, stack, inline_stack, current_inlines, block_stack, path)?;
             }
             _ => {
-                // 其他事件暂不处理
+                // 其他暂不处理的事件，记录为错误块
+                // 这保证了即使遇到不支持的语法，文档结构也能保持完整
+                use pajo_core::model::ErrorBlock;
+
+                self.flush_inlines(blocks, current_inlines, path)?;
+                let source_info = SourceInfo::core(path, 1..2);
+                let error_block = ErrorBlock::new(
+                    "不支持的 Markdown 语法",
+                    &format!("遇到未处理的解析事件，类型: {:?}", std::mem::discriminant(&event)),
+                    source_info
+                );
+                self.push_block(blocks, block_stack, Box::new(error_block) as Box<dyn Block>);
             }
         }
         

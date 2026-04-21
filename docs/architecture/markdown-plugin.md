@@ -66,6 +66,7 @@ flowchart TD
 | 分隔线 | ThematicBreakBlock | 计划实现 |
 | 图片 | ImageBlock | 计划实现 |
 | 表格 | TableBlock | 计划实现 |
+| 不支持的语法 | ErrorBlock | 已实现 |
 
 ### 3.2 行内元素支持
 
@@ -82,6 +83,34 @@ flowchart TD
 - **错误处理**：提供详细的解析错误信息，包括错误位置和原因
 - **性能优化**：采用流式解析，支持大文件处理
 - **扩展性**：预留扩展点，支持自定义语法扩展
+
+#### 错误处理机制
+
+当解析器遇到暂时不支持的语法时，会生成 **ErrorBlock** 而不是中断解析或跳过内容。这保证了：
+
+1. **文档结构完整性**：不会因为解析失败而中断整个文档的渲染
+2. **用户可感知**：用户可以看到哪些内容未被正确解析
+3. **便于调试**：ErrorBlock 包含摘要和详情，便于定位问题
+
+**ErrorBlock 使用示例**：
+
+```rust
+use pajo_core::model::{ErrorBlock, SourceInfo};
+
+// 当遇到不支持的语法时
+let source = SourceInfo::core("doc.md", line..line+1);
+let error_block = ErrorBlock::new(
+    "不支持的 Markdown 语法",
+    "此处使用了当前解析器尚未支持的语法结构：数学公式",
+    source
+);
+// 将 error_block 添加到文档块列表中
+```
+
+**渲染效果**：
+- 默认显示错误摘要（⚠ 不支持的 Markdown 语法）
+- 点击可展开查看详细错误信息
+- 使用红色警告样式提示用户
 
 ## 4. 与主程序的集成
 

@@ -2482,3 +2482,143 @@ mod tests {
         assert_eq!(container.children().len(), 1);
     }
 }
+
+/// 错误块
+///
+/// 表示解析器暂时不支持的内容。
+///
+/// # 设计原理
+/// - 保证文档结构完整性，不会因为解析失败而中断
+/// - 提供摘要和详情两个字段，便于用户理解问题
+/// - 渲染为可展开的错误提示
+///
+/// # 使用示例
+/// ```ignore
+/// use pajo_core::model::{ErrorBlock, SourceInfo};
+///
+/// let source = SourceInfo::core("doc.md", 1..2);
+/// let block = ErrorBlock::new(
+///     "不支持的语法",
+///     "此处使用了当前解析器尚未支持的语法结构",
+///     source
+/// );
+///
+/// assert_eq!(block.block_type_id(), "error");
+/// ```
+#[derive(Clone, Debug)]
+pub struct ErrorBlock {
+    /// 块唯一标识符
+    pub id: BlockId,
+    /// 来源信息
+    pub source: SourceInfo,
+    /// 错误摘要（默认显示）
+    pub summary: String,
+    /// 错误详情（展开后显示）
+    pub detail: String,
+}
+
+impl ErrorBlock {
+    /// 创建新的错误块
+    ///
+    /// # 参数
+    /// - `summary`: 错误摘要，默认显示的内容
+    /// - `detail`: 错误详情，点击展开后显示的内容
+    /// - `source`: 块的来源信息
+    ///
+    /// # 示例
+    /// ```ignore
+    /// use pajo_core::model::{ErrorBlock, SourceInfo};
+    ///
+    /// let source = SourceInfo::core("doc.md", 1..2);
+    /// let block = ErrorBlock::new("不支持的语法", "详情说明", source);
+    /// ```
+    pub fn new(
+        summary: impl Into<String>,
+        detail: impl Into<String>,
+        source: SourceInfo,
+    ) -> Self {
+        Self {
+            id: BlockId::new(),
+            source,
+            summary: summary.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
+impl Block for ErrorBlock {
+    fn id(&self) -> BlockId {
+        self.id.clone()
+    }
+
+    fn source(&self) -> &SourceInfo {
+        &self.source
+    }
+
+    fn block_type_id(&self) -> &'static str {
+        "error"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn clone_box(&self) -> Box<dyn Block> {
+        Box::new(self.clone())
+    }
+
+    fn fmt_debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod error_block_tests {
+    use super::*;
+
+    #[test]
+    fn test_error_block_basic() {
+        let source = SourceInfo::core("test.md", 1..2);
+        let block = ErrorBlock::new("不支持", "详情", source);
+
+        assert!(!block.id().as_uuid().is_nil());
+        assert_eq!(block.block_type_id(), "error");
+        assert_eq!(block.summary, "不支持");
+        assert_eq!(block.detail, "详情");
+    }
+
+    #[test]
+    fn test_error_block_trait() {
+        let source = SourceInfo::core("test.md", 1..2);
+        let block = ErrorBlock::new("错误摘要", "错误详情", source.clone());
+
+        // 验证 Block trait 方法
+        assert_eq!(block.block_type_id(), "error");
+        assert_eq!(block.source().file, std::path::PathBuf::from("test.md"));
+        assert_eq!(block.heading_level(), None);
+
+        // 验证 as_any 向下转型
+        let any_ref = block.as_any();
+        let downcast = any_ref.downcast_ref::<ErrorBlock>();
+        assert!(downcast.is_some());
+        assert_eq!(downcast.unwrap().summary, "错误摘要");
+    }
+
+    #[test]
+    fn test_error_block_clone() {
+        let source = SourceInfo::core("test.md", 1..2);
+        let block = ErrorBlock::new("原始摘要", "原始详情", source);
+        let cloned = block.clone();
+
+        assert_eq!(block.summary, cloned.summary);
+        assert_eq!(block.detail, cloned.detail);
+        assert_eq!(block.id, cloned.id);
+    }
+
+    #[test]
+    fn test_error_block_send_sync() {
+        // 验证可以在线程间传递
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ErrorBlock>();
+    }
+}

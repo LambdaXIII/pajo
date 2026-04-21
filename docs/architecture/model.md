@@ -79,6 +79,7 @@ Pajo 内置 9 种核心 Block 类型：
 | ImageBlock | - | `source`, `alt`, `title` | `"image"` |
 | TableBlock | - | `headers`, `rows`, `alignments` | `"table"` |
 | ThematicBreakBlock | - | - | `"thematic_break"` |
+| ErrorBlock | - | `summary`, `detail` | `"error"` |
 
 详细结构定义见 [内置数据结构 - Block 类型](built-in-types.md#核心-block-类型)。
 

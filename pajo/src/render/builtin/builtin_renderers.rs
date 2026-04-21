@@ -13,7 +13,7 @@ use pajo_core::plugin::RenderResult;
 use crate::render::EguiRenderContext;
 
 use super::{
-    AttachmentRenderer, CodeRenderer, DividerRenderer, HeadingRenderer,
+    AttachmentRenderer, CodeRenderer, DividerRenderer, ErrorRenderer, HeadingRenderer,
     ImageRenderer, ListRenderer, ParagraphRenderer, QuoteRenderer, TableRenderer,
 };
 
@@ -53,6 +53,8 @@ pub struct BuiltinRenderers {
     divider: DividerRenderer,
     /// 附件渲染器
     attachment: AttachmentRenderer,
+    /// 错误块渲染器
+    error: ErrorRenderer,
 }
 
 impl BuiltinRenderers {
@@ -71,6 +73,7 @@ impl BuiltinRenderers {
             table: TableRenderer::new(),
             divider: DividerRenderer::new(),
             attachment: AttachmentRenderer::new(),
+            error: ErrorRenderer::new(),
         }
     }
 
@@ -113,6 +116,7 @@ impl BuiltinRenderers {
             "table" => self.table.render(block, ctx),
             "divider" => self.divider.render(block, ctx),
             "attachment" => self.attachment.render(block, ctx),
+            "error" => self.error.render(block, ctx),
             _ => {
                 // 自定义块由插件渲染器处理
                 RenderResult::UseDefault
@@ -130,7 +134,7 @@ impl BuiltinRenderers {
     pub fn is_builtin(&self, block: &dyn Block) -> bool {
         matches!(block.block_type_id(),
             "heading" | "paragraph" | "code" | "quote" | "list_item" |
-            "image" | "table" | "divider" | "attachment"
+            "image" | "table" | "divider" | "attachment" | "error"
         )
     }
 
@@ -177,6 +181,11 @@ impl BuiltinRenderers {
     /// 获取附件渲染器
     pub fn attachment(&self) -> &AttachmentRenderer {
         &self.attachment
+    }
+
+    /// 获取错误块渲染器
+    pub fn error(&self) -> &ErrorRenderer {
+        &self.error
     }
 }
 
